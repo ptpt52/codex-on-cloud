@@ -79,7 +79,7 @@ test('new output notification preserves local reading position and survives reco
     await expect(frame.locator('#history-new-output')).toBeHidden(); output(app, lines(20, 'UNSEEN-OUTPUT'));
     await expect(frame.locator('#history-new-output')).toBeVisible(); expect((await buffer(frame)).first).toBe(before.first);
     const box = await frame.locator('#history-new-output').boundingBox(); expect(box.height).toBeGreaterThanOrEqual(44);
-    await expect(page.locator('[data-key="Enter"]')).toBeDisabled();
+    await expect(page.locator('#paste-button')).toBeDisabled();
     app.disconnectTerminals(); await expect.poll(() => app.terminalConnections).toBe(2); await expect(page.locator('#connection-status')).toContainText('终端在线');
     await expect(frame.locator('#history-new-output')).toBeVisible(); expect((await buffer(frame)).first).toBe(before.first);
     expect(await frame.evaluate(() => window.terminalInstances)).toBe(1); expect(app.terminalHistoryReads).toEqual([]);
@@ -140,7 +140,7 @@ test('local history stays in the browser, pauses input, and keeps its position w
   const app = await fixture();
   try {
     const frame = await seeded(page, app); expect((await buffer(frame)).type).toBe('normal'); await wheel(frame, -320); await reviewing(frame);
-    const before = await buffer(frame); await expect(page.locator('[data-key="Enter"]')).toBeDisabled();
+    const before = await buffer(frame); await expect(page.locator('#paste-button')).toBeDisabled();
     const selected = await frame.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedHistory = text; } } });
       const term = window.historyTerminal; term.select(0, term.buffer.active.viewportY, 12); return term.getSelection();
@@ -153,9 +153,35 @@ test('local history stays in the browser, pauses input, and keeps its position w
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]); expect(app.terminalChildren[0].stdout.isPaused()).toBe(false);
     output(app, '\x1b[6n'); await expect.poll(() => app.terminalInputs.length).toBe(1); expect(app.terminalInputs[0].text).toMatch(/^\x1b\[\d+;\d+R$/);
     expect((await buffer(frame)).view).toBe(before.view);
-    await frame.locator('#history-latest').click(); await expect(frame.locator('#terminal')).toHaveAttribute('data-reviewing', 'false');
-    await expect(page.locator('[data-key="Enter"]')).toBeEnabled(); expect((await buffer(frame)).view).toBe((await buffer(frame)).base);
-    expect(app.terminalInputs.length).toBe(1); expect(app.managementStats.restarts).toBe(0);
+    await page.keyboard.down('Enter'); await page.keyboard.down('Enter'); await page.keyboard.up('Enter');
+    await expect(frame.locator('#terminal')).toHaveAttribute('data-reviewing', 'false');
+    await expect(frame.locator('.xterm-helper-textarea')).toBeFocused();
+    expect((await buffer(frame)).view).toBe((await buffer(frame)).base);
+    expect(app.terminalInputs).toHaveLength(1);
+    await page.keyboard.press('Enter'); await expect.poll(() => app.terminalInputs.slice(1).map(value => value.text)).toEqual(['\r']);
+    await expect(page.locator('[data-key="Enter"]')).toBeEnabled(); expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});
+
+test('the input assistant Enter returns from a snapshot and focuses the terminal before it can submit', async ({ page }) => {
+  const app = await fixture({ terminalHistory: lines(220) });
+  try {
+    await prepare(page); const frame = await login(page, app);
+    await openInput(page);
+    await frame.locator('#history-up').click(); await expect(frame.locator('#history-archive')).toBeVisible();
+    const enter = page.locator('[data-key="Enter"]'), textarea = frame.locator('.xterm-helper-textarea');
+    await expect(enter).toBeEnabled(); await expect(page.locator('#paste-button')).toBeDisabled();
+    await enter.click();
+    await expect(frame.locator('#history-archive')).toBeHidden(); await expect(textarea).toBeFocused();
+    expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]);
+    await enter.click(); await expect.poll(() => app.terminalInputs.map(value => value.text)).toEqual(['\r']);
+    output(app, lines(220, 'PARENT-FOCUS'));
+    await expect.poll(async () => (await buffer(frame)).all.includes('PARENT-FOCUS-0219')).toBe(true);
+    await wheel(frame, -220); await reviewing(frame);
+    await page.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    await page.keyboard.press('Enter');
+    await expect(frame.locator('#terminal')).toHaveAttribute('data-reviewing', 'false'); await expect(textarea).toBeFocused();
+    expect(app.terminalInputs.map(value => value.text)).toEqual(['\r']);
   } finally { await app.close(); }
 });
 
@@ -445,7 +471,7 @@ test('tmux history is fetched only at the local edge, in bounded pages over the 
     const before = await frame.locator('#history-archive').evaluate(element => { element.scrollTop = 25; return element.scrollTop; });
     output(app, lines(30, 'LIVE-AFTER-SNAPSHOT')); await expect.poll(async () => (await buffer(frame)).all.includes('LIVE-AFTER-SNAPSHOT-0029')).toBe(true);
     expect(await frame.locator('#history-archive').evaluate(element => element.scrollTop)).toBe(before);
-    await expect(page.locator('[data-key="Enter"]')).toBeDisabled(); await frame.locator('#history-latest').click();
+    await expect(page.locator('#paste-button')).toBeDisabled(); await frame.locator('#history-latest').click();
     await expect(page.locator('[data-key="Enter"]')).toBeEnabled(); expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]); expect(app.terminalConnections).toBe(1);
   } finally { await app.close(); }
 });

@@ -7,7 +7,7 @@ import { parseHistoryStyles, renderHistoryRuns, renderHistoryRunsAsync, highligh
 const historyControls = new Map([...document.getElementById('terminal-tools').querySelectorAll('[id]')].map(element => [element.id, element]));
 const historyControl = id => historyControls.get(id);
 
-export function createTerminalHistory(term, host, { allowed, navigate, read, changed, nativeWheel, wheelMode }) {
+export function createTerminalHistory(term, host, { allowed, composing, navigate, read, changed, nativeWheel, wheelMode }) {
   const mode = historyControl('history-program'), up = historyControl('history-up');
   const down = historyControl('history-down'), latest = historyControl('history-latest'), state = historyControl('history-state');
   const toggle = historyControl('history-tools-toggle'), tools = historyControl('history-tools'), query = historyControl('history-query');
@@ -24,7 +24,7 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
   let codexRun = null, pagingOverride;
   // Remote program scrolling is independent of the local buffer and toggle.
   // Keep a flag, never a queue or an automatically replayed return key.
-  let programScrolled = false;
+  let programScrolled = false, resumedWithEnter = false, clickedPagingButton;
   const acceptsNativeWheel = () => program && !reviewing && allowed() && wheelMode !== 'page-keys' && nativeWheel();
 
   function wheelStatus() {
@@ -100,6 +100,7 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
     if (program && reviewing) label += ' · 程序翻页已暂停，点上翻/下翻继续，保留查找工具';
     if (toolsOpen && !reviewing) label += ' · 查找复制已展开，终端仍可输入';
     if (reviewing && unseen) label += ' · 有新输出';
+    if ((reviewing || programScrolled) && !notice) label += ' · Enter 回到实时';
     if (state.textContent !== label) { state.textContent = label; state.title = label; }
     host.dataset.reviewing = String(inputPaused);
     updateTools();
@@ -287,8 +288,7 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
     if (!query.value || !ensureView()) search(navigate);
     else if (navigate) setCurrent(matches.length ? 0 : -1, true);
   }
-  function live() {
-    const returnProgram = program || programScrolled;
+  function live(returnProgram = program || programScrolled) {
     resetLocalView();
     if (!returnProgram) return;
     // Ctrl+End returns Codex's owned transcript to its latest output. Plain
@@ -301,6 +301,23 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
       notice = '已向程序发送 Ctrl+End 回到末尾；未发送回车';
     }
     update();
+  }
+  function resumeInput() {
+    if (disposed || manual.open || queryComposing || composing() || !(reviewing || programScrolled)) return false;
+    // A return to the cursor is navigation. Never submit text on this press.
+    live(programScrolled);
+    resumedWithEnter = true;
+    term.focus();
+    return true;
+  }
+  function programPaged() {
+    if (program && !programScrolled) { programScrolled = true; update(); }
+  }
+  function handleEnter(event) {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+        event.isComposing || event.keyCode === 229 || composing()) return;
+    if (!event.repeat) resumedWithEnter = false;
+    if (resumedWithEnter || resumeInput()) { event.preventDefault(); event.stopImmediatePropagation(); }
   }
   function returnToLive(event) {
     const button = event.currentTarget, focused = button.ownerDocument.activeElement === button;
@@ -388,8 +405,17 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
     if (codexRun) pagingOverride = { run: codexRun, enabled: next };
     program = next; pixels = 0; gesture = undefined; update();
   });
-  listen(up, 'click', () => { if (!pagingDisabled(up)) turn(-1, false, true); });
-  listen(down, 'click', () => { if (!pagingDisabled(down)) turn(1, false, true); });
+  for (const [button, direction] of [[up, -1], [down, 1]]) {
+    listen(button, 'click', event => {
+      if (pagingDisabled(button)) return;
+      if (event.detail) { focusControl(button); clickedPagingButton = button; }
+      turn(direction, false, true);
+    });
+    // Tab/Enter still activates the controls for keyboard navigation. After a
+    // pointer click, Enter returns to the terminal from the same button.
+    listen(button, 'keydown', event => { if (clickedPagingButton === button) handleEnter(event); });
+    listen(button, 'blur', () => { if (clickedPagingButton === button) clickedPagingButton = undefined; });
+  }
   listen(latest, 'click', returnToLive);
   listen(newer, 'click', returnToLive);
   listen(toggle, 'click', () => { if (toolsOpen) closeTools(); else openTools(); });
@@ -460,7 +486,7 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
       // Let xterm normalize fine wheel deltas and send the program its native
       // mouse scroll. PageUp per 40px made small gestures jump entire screens.
       if (view || loading || searchTimer !== undefined || notice || downloadURL) resetLocalView();
-      if (!programScrolled) { programScrolled = true; update(); }
+      programPaged();
       return;
     }
     event.preventDefault(); event.stopImmediatePropagation();
@@ -489,9 +515,14 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
   }, { capture: true, passive: false });
   for (const name of ['touchend', 'touchcancel']) listen(host, name, () => { gesture = undefined; pixels = 0; }, { capture: true });
   for (const name of ['paste', 'beforeinput', 'input', 'compositionstart']) listen(host, name, event => {
+    if (name === 'beforeinput' && event.target === term.textarea && event.cancelable && !event.isComposing &&
+        ['insertLineBreak', 'insertParagraph'].includes(event.inputType) && resumeInput()) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
     if (inputPaused) { event.preventDefault(); event.stopImmediatePropagation(); }
   }, { capture: true });
   listen(host, 'keydown', event => {
+    if (event.target === term.textarea || event.target === archive || event.target === host) handleEnter(event);
     if (!inputPaused || event.ctrlKey || event.altKey || event.metaKey) return;
     if (!['PageUp', 'PageDown', 'Home', 'End', 'Escape'].includes(event.key)) return;
     event.preventDefault(); event.stopImmediatePropagation();
@@ -505,10 +536,12 @@ export function createTerminalHistory(term, host, { allowed, navigate, read, cha
     }
     update();
   }, { capture: true });
+  listen(window, 'keydown', event => { if (event.target === document.body) handleEnter(event); }, true);
+  if (window.frameElement) listen(window.frameElement, 'codex-terminal-resume-input', event => { if (resumeInput()) event.preventDefault(); });
   listen(archive, 'scroll', update);
   subscriptions.push(term.onScroll(update), term.onSelectionChange(updateTools), term.onResize(updateTools), term.onWriteParsed(() => { if (reviewing) unseen = true; update(); }));
   update();
-  return { update, setCodexRun, acceptsNativeWheel, setWheelMode(value) { if (wheelMode !== value) { wheelMode = value; pixels = 0; } },
+  return { update, setCodexRun, acceptsNativeWheel, programPaged, setWheelMode(value) { if (wheelMode !== value) { wheelMode = value; pixels = 0; } },
     resize() { if (grid.update() && view) { cancelRender(); search(current >= 0 && toolsOpen); } }, get reviewing() { return inputPaused; }, suspend() { gesture = undefined; pixels = 0; queryComposing = false; clearCopy(); clearDownload(); if (searchTimer !== undefined || query.value !== appliedQuery) findCurrent(); cancelRead(); update(); placeTools(); },
     dispose() { toolsOpen = false; queryComposing = false; placeTools(); disposed = true; clearTimeout(searchTimer); cancelRender(); clearCopy(); clearDownload(); view = undefined; matches = groups = []; cancelRead(); archive.remove(); newer.remove(); for (const remove of listeners) remove(); for (const subscription of subscriptions) subscription.dispose(); } };
 }

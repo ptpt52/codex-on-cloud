@@ -21,6 +21,23 @@ function output(app, text) {
 }
 const firstLine = frame => frame.evaluate(() => window.pagingTerminal.buffer.active.getLine(0)?.translateToString(true));
 
+test('Enter after clicking to page in a program returns to its cursor without submitting', async ({ page }) => {
+  const app = await fixture();
+  try {
+    const frame = await login(page, app), textarea = frame.locator('.xterm-helper-textarea');
+    await frame.locator('#history-program').click(); await frame.locator('#history-up').click();
+    await expect.poll(() => app.terminalInputs.map(value => value.text)).toEqual(['\x1b[5~']);
+    await page.keyboard.press('Enter'); await expect(textarea).toBeFocused();
+    await expect.poll(() => app.terminalInputs.map(value => value.text)).toEqual(['\x1b[5~', '\x1b[1;5F']);
+    await expect(frame.locator('#history-program')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('PageDown');
+    await textarea.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 });
+    await expect.poll(() => app.terminalInputs.slice(2).map(value => value.text)).toEqual(['\x1b[6~']);
+    await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+    await expect.poll(() => app.terminalInputs.slice(3).map(value => value.text)).toEqual(['\x1b[1;5F', '\r']);
+  } finally { await app.close(); }
+});
+
 test('foreground Codex enables paging per run and restores local history on exit', async ({ page }) => {
   const app = await fixture();
   app.config.terminalCodexRun = '1200:34567';

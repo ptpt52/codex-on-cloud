@@ -178,7 +178,8 @@ function raw(data) {
     if (bytes + length > 4096) { if (!send({ type: 'input', data: chunk })) return retire(socket, 0); chunk = ''; bytes = 0; }
     chunk += char; bytes += length;
   }
-  if (chunk && !send({ type: 'input', data: chunk })) retire(socket, 0);
+  if (chunk && !send({ type: 'input', data: chunk })) return retire(socket, 0);
+  if (data === '\x1b[5~' || data === '\x1b[6~') history?.programPaged();
 }
 function createTerminalSelection(current) {
   let drag, pending, timer, disposed = false;
@@ -307,7 +308,7 @@ function createTerminal() {
   // Applications never write or read the browser clipboard through OSC 52.
   current.parser.registerOscHandler(52, () => true);
   history = createTerminalHistory(term, host, { allowed: () => ready && !blocked && !busy && !switching && !streamPaused && !pending && !document.hidden && navigator.onLine,
-    wheelMode,
+    wheelMode, composing: () => composing,
     nativeWheel: () => paneWheel !== false && sgrMouse && !['none', 'x10'].includes(current.modes.mouseTrackingMode),
     read: readHistory,
     navigate: key => {
@@ -651,6 +652,7 @@ window.addEventListener('message', event => {
   const id = send({ type: 'control', action: value.action, text: body.text, key: body.key, bracketed: term.modes.bracketedPasteMode });
   if (!id) { parent.postMessage({ type: 'codex-control-result', frame, id: value.id, ok: false, error: { outcome: 'rejected', message: '终端繁忙，本次操作未发送' } }, location.origin); return; }
   pending = { id, parentId: value.id };
+  if (value.action === 'key' && (body.key === 'PageUp' || body.key === 'PageDown')) history?.programPaged();
 });
 new ResizeObserver(size).observe(host);
 touchPointer.addEventListener('change', size);

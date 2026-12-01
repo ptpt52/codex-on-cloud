@@ -661,9 +661,9 @@ $('auto-resolution').addEventListener('change', () => {
   updateDisplayPreferences({ autoResolution: enabled, zoom: enabled ? 'fit' : 'width' });
   renderDesktopSettings(); scheduleViewport();
 });
-function canInput(focused = false) {
+function canInput(focused = false, allowHistory = false) {
   if (desktopPanActive()) return false;
-  return loggedIn && owned && !accessExpired && navigator.onLine && panelState === 'online' && desktopReady === true && views.inputReady() && !inputPaused() && !terminalBusy && (focused === true && !terminalMode() || terminalSelectionState === 'ready' && !desktopFocusUnconfirmed()) && (!terminalMode() || !views.active.reviewing) && !$('draft-leave-dialog').open && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
+  return loggedIn && owned && !accessExpired && navigator.onLine && panelState === 'online' && desktopReady === true && views.inputReady() && !inputPaused() && !terminalBusy && (focused === true && !terminalMode() || terminalSelectionState === 'ready' && !desktopFocusUnconfirmed()) && (allowHistory || !terminalMode() || !views.active.reviewing) && !$('draft-leave-dialog').open && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
 }
 function canManageTerminals(allowPaused = false) {
   return loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && navigator.onLine && panelState === 'online' && controlsState.available && (allowPaused === true || !inputPaused()) && !inputBusy && !terminalBusy && !settingsBusy && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
@@ -671,9 +671,10 @@ function canManageTerminals(allowPaused = false) {
 function renderInputControls() {
   $('desktop-frame').inert = terminalFocusBusy || pageLeaving || cachedResumePending;
   $('gateway-switch-button').hidden = !document.querySelector('meta[name="gateway-entry"]') || permissions.role === 'temporary';
-  const disabled = inputBusy || inputComposing || views.active.composing || !canInput();
-  for (const control of [$('paste-button'), $('terminal-button'), $('shortcuts-button'), ...document.querySelectorAll('[data-key], [data-shortcut]')]) control.disabled = disabled;
-  if (disabled) shortcutMenu.close();
+  const disabled = inputBusy || inputComposing || views.active.composing || !canInput(false, true);
+  const reviewing = terminalMode() && views.active.reviewing;
+  for (const control of [$('paste-button'), $('terminal-button'), $('shortcuts-button'), ...document.querySelectorAll('[data-key], [data-shortcut]')]) control.disabled = disabled || reviewing && control.dataset.key !== 'Enter';
+  if (disabled || reviewing) shortcutMenu.close();
   for (const control of [$('terminals-button'), $('create-terminal'), ...$('terminal-list').querySelectorAll('button, input')]) control.disabled = !canManageTerminals() || control.closest('.terminal-row')?.dataset.supported === 'false';
   $('input-terminal').disabled = !canManageTerminals() || inputComposing || views.active.composing || !!confirmation;
   $('create-terminal').disabled = !canManageTerminals() || terminalCatalog.length >= maxTerminals;
@@ -1452,7 +1453,17 @@ $('accept-confirmation').addEventListener('click', () => {
   if (pending.kind === 'interrupt') void inputAction('/api/key', { key: 'Ctrl+C', ...pending.destination }, '发送中断', 'Ctrl C 已发送', pending.destination);
   if (pending.kind === 'shortcut' && SHORTCUT_BY_KEY.get(pending.key)?.confirm) void inputAction('/api/key', { key: pending.key }, '发送按键', `${pending.key} 已发送`, pending.destination);
 });
+function returnToTerminalInput() {
+  return terminalMode() && !inputBusy && !inputComposing && !views.active.composing && canInput(false, true) &&
+    !views.active.element.dispatchEvent(new Event('codex-terminal-resume-input', { cancelable: true }));
+}
+window.addEventListener('keydown', event => {
+  // A wheel can scroll the iframe while keyboard focus is still on the page.
+  if (event.target === document.body && event.key === 'Enter' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
+      !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !document.querySelector('dialog[open]') && returnToTerminalInput()) event.preventDefault();
+});
 function sendShortcut(key) {
+  if (key === 'Enter' && returnToTerminalInput()) return;
   if (terminalOnly && key === 'Ctrl+Shift+V') return;
   const shortcut = SHORTCUT_BY_KEY.get(key);
   if (!shortcut || inputBusy || !canInput()) return;
@@ -1795,6 +1806,7 @@ $('paste-button').addEventListener('click', () => {
   void inputAction('/api/paste', { text, target: $('paste-target').value }, '粘贴', '已粘贴。确认内容后，按 Enter 提交');
 });
 for (const button of document.querySelectorAll('[data-key]')) button.addEventListener('click', () => {
+  if (button.dataset.key === 'Enter' && returnToTerminalInput()) return;
   if (button.dataset.key === 'Ctrl+C') return requestConfirmation('interrupt');
   void inputAction('/api/key', { key: button.dataset.key }, '发送按键', `${button.textContent.trim()} 已发送`);
 });
