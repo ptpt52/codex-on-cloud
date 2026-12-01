@@ -25,10 +25,17 @@ for (const phase of ['signaling', 'ice', 'channel']) {
           constructor(...args) { super(...args); window.diagnosticPeer = this; }
           async setRemoteDescription() { window.answerApplied = true; }
           get iceConnectionState() { return phase === 'channel' ? 'connected' : 'checking'; }
+          get sctp() {
+            return phase === 'channel' ? { state: 'connecting', transport: { state: 'connecting', iceTransport: {
+              getSelectedCandidatePair: () => ({ local: { type: 'host' }, remote: { type: 'srflx' } }),
+            } } } : super.sctp;
+          }
         };
         window.rtcFailures = [];
+        window.rtcEnd = null;
         const { desktopTransport } = await import('/desktop/rtc.js');
-        window.diagnosticTransport = await desktopTransport(viewer, () => {}, { probe: true, failed: reason => window.rtcFailures.push(reason) });
+        window.diagnosticTransport = await desktopTransport(viewer, () => {}, { probe: true, failed: reason => window.rtcFailures.push(reason),
+          trace: (type, detail) => { if (type === 'path-lost') window.rtcEnd = detail; } });
         window.diagnosticStart = window.diagnosticTransport.start().catch(() => {});
       }, { viewer: app.viewer, phase });
       await page.clock.runFor(1600);
@@ -37,6 +44,9 @@ for (const phase of ['signaling', 'ice', 'channel']) {
       await page.clock.runFor(12000);
       const reason = phase === 'signaling' ? 'signaling-timeout' : phase === 'ice' ? 'ice-timeout' : 'channel-timeout';
       await expect.poll(() => page.evaluate(() => window.rtcFailures)).toEqual([reason]);
+      if (phase === 'channel') expect(await page.evaluate(() => window.rtcEnd)).toMatchObject({
+        dtlsState: 'connecting', sctpState: 'connecting', channelState: 'connecting', icePairSelected: true, localCandidateType: 'host', remoteCandidateType: 'srflx',
+      });
       expect(await page.evaluate(() => window.diagnosticPeer.connectionState)).toBe('closed');
       expect(app.vncConnections).toBe(0); expect(app.terminalConnections).toBe(0); expect(app.inputCalls).toEqual([]);
     } finally { release(); await app.close(); }

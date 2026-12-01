@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createConnectionTrace, createTraceReporter, connectionProgress, TRACE_LIMITS, TRACE_STORAGE_KEY, traceDescription } from '../panel/public/connection-trace.js';
 
+test('channel timeout diagnostics retain only fixed handshake states and candidate types', () => {
+  const trace = createConnectionTrace(undefined, { enabled: true });
+  trace.add({ type: 'path-lost', path: 'direct', reason: 'channel-timeout', dtlsState: 'connecting', sctpState: 'connecting',
+    channelState: 'connecting', icePairSelected: true, localCandidateType: 'host', remoteCandidateType: 'PRIVATE_ADDRESS', sdp: 'PRIVATE_SDP', address: 'PRIVATE_IP' }, { mode: 'terminal' });
+  const event = trace.snapshot()[0];
+  assert.equal(event.dtlsState, 'connecting'); assert.equal(event.sctpState, 'connecting'); assert.equal(event.channelState, 'connecting');
+  assert.equal(event.localCandidateType, 'host'); assert.equal(event.icePairSelected, true);
+  assert.doesNotMatch(JSON.stringify(event), /PRIVATE_/);
+  assert.match(traceDescription(event), /ICE 已选路径.*DTLS 正在连接.*SCTP 正在连接.*控制通道 正在连接/);
+});
+
 test('directory summaries retain bounded progress and stop causes without metadata payloads', () => {
   const trace = createConnectionTrace(undefined, { enabled: true });
   trace.add({ type: 'file-list-ended', pages: 2, itemCount: 630, durationMs: 20000, outcome: 'rejected', reason: 'list-timeout', files: ['PRIVATE'], snapshot: 'PRIVATE', cursor: 'PRIVATE' }, { mode: 'service' });

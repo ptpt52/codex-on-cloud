@@ -58,6 +58,7 @@ const reasons = ['unsupported', 'disabled', 'signaling', 'negotiation', 'timeout
 const number = value => Number.isInteger(value) && value >= 0 && value <= 2 ** 40;
 const routes = { lan: '局域网直连', ipv6: 'IPv6 直连', nat: 'NAT 打洞', vpn: 'VPN', 'public-ipv4': '公网 IPv4', turn: 'TURN 中继', wss: 'WebSocket 中转', https: 'HTTPS', direct: 'WebRTC', unknown: '类型待确认' };
 const probeStates = ['probing', 'gathering', 'queued', 'signaling', 'connecting', 'ready', 'retrying', 'stopped'];
+const candidateTypes = ['host', 'srflx', 'prflx', 'relay'];
 // Operational status, independent of optional process logging. Only the latest
 // fixed state is retained by each live view, with no history or payloads.
 export function connectionProgress(type, detail = {}) {
@@ -83,6 +84,13 @@ function clean(value) {
     if (Object.hasOwn(TRACE_REASONS, value.probeReason)) result.probeReason = value.probeReason;
   }
   if (reasons.includes(value.reason)) result.reason = value.reason;
+  if (value.type === 'path-lost' && value.reason === 'channel-timeout') {
+    if (['new', 'connecting', 'connected', 'closed', 'failed'].includes(value.dtlsState)) result.dtlsState = value.dtlsState;
+    if (['connecting', 'connected', 'closed'].includes(value.sctpState)) result.sctpState = value.sctpState;
+    if (['connecting', 'open', 'closing', 'closed'].includes(value.channelState)) result.channelState = value.channelState;
+    if (typeof value.icePairSelected === 'boolean') result.icePairSelected = value.icePairSelected;
+    for (const key of ['localCandidateType', 'remoteCandidateType']) if (candidateTypes.includes(value[key])) result[key] = value[key];
+  }
   if (['new', 'checking', 'connecting', 'connected', 'completed', 'disconnected', 'failed', 'closed', 'gathering', 'complete'].includes(value.state)) result.state = value.state;
   if (['ice', 'peer', 'gathering'].includes(value.phase)) result.phase = value.phase;
   if (['state', 'terminals', 'files', 'forward', 'access', 'desktop', 'input', 'other'].includes(value.operation)) result.operation = value.operation;
@@ -226,6 +234,10 @@ function cleanCurrent(value) {
 export function traceDescription(event, now = Date.now()) {
   const states = { new: '新建', checking: '正在探测', connecting: '正在连接', connected: '已连接', completed: '已完成', disconnected: '暂时断开', failed: '失败', closed: '已关闭', gathering: '正在收集', complete: '收集完成' };
   const parts = [TRACE_LABELS[event.type], event.stage && TRACE_STAGES[event.stage], event.phase && ({ ice: 'ICE 路径', peer: '加密连接', gathering: '候选收集' })[event.phase], event.state && states[event.state], event.reason && TRACE_REASONS[event.reason]];
+  if (event.icePairSelected !== undefined) parts.push(event.icePairSelected ? 'ICE 已选路径' : 'ICE 尚未选路径');
+  if (event.dtlsState) parts.push(`DTLS ${states[event.dtlsState]}`);
+  if (event.sctpState) parts.push(`SCTP ${states[event.sctpState]}`);
+  if (event.channelState) parts.push(`控制通道 ${states[event.channelState] || (event.channelState === 'open' ? '已打开' : '正在关闭')}`);
   if (event.step) parts.push(TRACE_RECHECK_STEPS[event.step]);
   if (event.result) parts.push(TRACE_RECHECK_RESULTS[event.result]);
   if (event.operation) parts.push(({ state: '状态查询', terminals: '终端管理', files: '文件传输', forward: '端口映射', access: '访问验证', desktop: '桌面控制', input: '输入通道', other: '节点接口' })[event.operation]);

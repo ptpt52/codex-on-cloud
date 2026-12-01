@@ -15,6 +15,14 @@ const native = createRTCNativeWaiter();
 const nativeStats = createRTCNativeWaiter();
 export function canTryDirect() { return enabled && window.isSecureContext && !!window.RTCPeerConnection; }
 
+function handshakeState(peer, channel) {
+  const sctp = peer?.sctp, dtls = sctp?.transport;
+  let pair;
+  try { pair = dtls?.iceTransport?.getSelectedCandidatePair?.(); } catch {}
+  return { dtlsState: dtls?.state, sctpState: sctp?.state, channelState: channel?.readyState,
+    ...(pair === undefined ? {} : { icePairSelected: !!pair }), localCandidateType: pair?.local?.type, remoteCandidateType: pair?.remote?.type };
+}
+
 // HTTPS authenticates the SDP fingerprints; DTLS encrypts the LAN data stream.
 // noVNC attaches to the connecting channel before negotiation can deliver bytes.
 export async function desktopTransport(viewer, controlChanged = () => {}, { probe = false, signal, failed = () => {}, terminal, streamId, standby = false, bootstrap, service = false, recheck = false, trace = () => {} } = {}) {
@@ -24,7 +32,14 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
   const cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   let timedOut = false, failureReported = false, lastFailure = '', stage = 'signaling';
-  const failure = (reason, status) => { if (!failureReported && !signal?.aborted) { failureReported = true; lastFailure = reason; trace('path-lost', { path: 'direct', reason, stage, ...(status ? { status } : {}) }); failed(reason); } };
+  let peer, controlChannel;
+  const failure = (reason, status) => {
+    if (failureReported || signal?.aborted) return;
+    failureReported = true; lastFailure = reason;
+    const handshake = reason === 'channel-timeout' ? handshakeState(peer, controlChannel) : {};
+    trace('path-lost', { path: 'direct', reason, stage, ...(status ? { status } : {}), ...handshake });
+    failed(reason);
+  };
   let timeout;
   const expire = reason => { timedOut = true; failure(reason); controller.abort(); };
   // Per-phase budgets never extend the bounded lifetime of this negotiation.
@@ -37,7 +52,6 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
     }, ms);
   };
   deadline('signaling', RTC_SIGNAL_TIMEOUT);
-  let peer;
   try {
     let settings = bootstrap?.();
     let storedHints;
@@ -60,7 +74,8 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
     let channel, ended = false, videoReadySent = false, resolveReady, rejectReady, grace;
     const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     void ready.catch(() => {});
-    const control = createControlClient(peer.createDataChannel(service ? 'codex-service' : 'codex-control', { ordered: true, protocol: service ? 'service-v1' : 'codex-control-v1' }), value => {
+    controlChannel = peer.createDataChannel(service ? 'codex-service' : 'codex-control', { ordered: true, protocol: service ? 'service-v1' : 'codex-control-v1' });
+    const control = createControlClient(controlChannel, value => {
       if (value) resolveReady();
       else rejectReady(new Error('直连已关闭'));
       controlChanged(value);
