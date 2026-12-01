@@ -29,6 +29,22 @@ async function ingress(t, kind, options = {}) {
   return { app, address, request };
 }
 
+test('a socket error while an authenticated WebSocket upgrade is pending only closes that socket', async t => {
+  const app = await fixture({ seamless: true }); t.after(() => app.close());
+  await app.login(); await app.claim();
+  const socket = new net.Socket(); t.after(() => socket.destroy());
+  const request = { url: `/desktop/websockify?viewer=${app.viewer}`, socket,
+    headers: { host: new URL(app.config.origin).host, origin: app.config.origin, cookie: app.cookie } };
+  app.panel.server.emit('upgrade', request, socket, Buffer.alloc(0));
+
+  // Inject a client reset before the manager check can finish the upgrade.
+  const reset = Object.assign(new Error('test socket reset'), { code: 'ECONNRESET' });
+  assert.doesNotThrow(() => socket.emit('error', reset));
+  assert.equal(socket.destroyed, true);
+  assert.equal((await app.request('/healthz')).status, 200);
+  assert.equal(app.vncConnections, 0);
+});
+
 for (const kind of ['tcp', 'tunnel']) {
   test(`${kind} rejects declared GET/HEAD bodies before routing and closes their incomplete connections`, { timeout: 10000 }, async t => {
     const { app, request } = await ingress(t, kind);
