@@ -31,6 +31,7 @@ export function createRTCBridge({ address, ipv6Address, iceServers = [], remoteH
   const writer = serviceOnly || connectStream ? createRTCWriter({ valid: () => authorized(), failed: () => { void handle.destroy(); } }) : undefined;
   let timer = setTimeout(() => handle.destroy(), RTC_SIGNAL_TIMEOUT + RTC_TIMEOUT + 2000).unref();
   const handle = {
+    get hasControlChannel() { return !!control; },
     activate() {
       if (ended || !valid()) throw new Error('连接控制权已变化');
       if (activated) return;

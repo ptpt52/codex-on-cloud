@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createRTCBridge, rtcBindAddresses, rtcOffer } from './rtc.mjs';
+import { createRTCBridge, rtcBindAddresses, rtcOffer, RTC_TIMEOUT } from './rtc.mjs';
 import { rtcHints, withHintCandidates } from './rtc-hints.mjs';
 import { normalizeEntryBasePath } from './entry-path.mjs';
 import { validFilePage } from './public/file-list.js';
@@ -62,6 +62,15 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
     try { hints = rtcHints(body.hints); ice = await turn?.(); offer = withHintCandidates(rtcOffer(body, { ipv6: !!config.webrtcIPv6, relay: ice?.relay, hints: [hints.browser] }), hints.browser, { ipv6: !!config.webrtcIPv6 }); }
     catch (err) { throw error(400, err.message); }
     const base = session.hash + ':' + viewer, key = base + (body.recheck ? ':candidate' : '');
+    if (stopped || signal.aborted || !authorized(token)) throw error(401, '登录或协商已失效');
+    const previous = pages.get(key);
+    // The browser may retry on wake after its channel deadline. Its answered
+    // offer can still hold a slot until the broader server negotiation timer.
+    // Preserve established peers and offers that still have time to connect.
+    if (previous?.answeredAt !== undefined && !previous.peer.hasControlChannel && performance.now() - previous.answeredAt >= RTC_TIMEOUT) {
+      await previous.close();
+      if (stopped || signal.aborted || !authorized(token)) throw error(401, '登录或协商已失效');
+    }
     if (pages.has(key)) throw error(429, '本页面服务直连仍在运行');
     const role = session.role || 'admin';
     if (entries.size >= 8 || [...entries].filter(e => e.role === role).length >= 4 || [...entries].filter(e => e.session === session.hash).length >= 2) throw error(429, '服务直连名额已满，继续使用 HTTPS');
@@ -99,6 +108,7 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
         } });
       const answer = withHintCandidates(await entry.peer.answer(offer), hints.server, { ipv6: !!ipv6Address });
       if (!valid()) throw error(401, '登录或协商已失效');
+      entry.answeredAt = performance.now();
       return answer;
     } catch (err) { await entry.close(); throw err; }
   }

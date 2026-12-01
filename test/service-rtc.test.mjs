@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { fixture } from './fixture.mjs';
 import { serviceClient } from './support/service-client.mjs';
 import { localServiceRequest } from '../panel/service-rtc.mjs';
+import { RTC_TIMEOUT } from '../panel/rtc.mjs';
 async function setup(app){await app.login();await app.claim();await app.request('/api/security/temporary-account',{method:'POST',body:{enabled:true,username:'visitor',password:'temporary-test-password',durationMs:3600000}});}
 test('an oversized reply cannot classify an already committed service mutation as rejected', async t => {
  let committed=0,calls=0;
@@ -71,6 +72,27 @@ test('service peers are bounded per login and refuse VNC channels without openin
  assert.equal((await c.request('/api/service/rtc',body)).status,429);
  c.peer.createDataChannel('codex-vnc',{ordered:true,protocol:'rfb'});
  for(let n=0;n<100&&c.channel.readyState!=='closed';n++)await new Promise(r=>setTimeout(r,20));assert.equal(c.channel.readyState,'closed');assert.equal(app.vncConnections,0);
+});
+
+test('a wake retry may replace an expired service peer that never opened while preserving live peers and quotas', async t => {
+  const app = await fixture({ webrtc: true }); t.after(() => app.close());
+  await setup(app);
+  const live = await serviceClient(app); t.after(() => live.close());
+  const body = { ...live.peer.localDescription };
+  const request = viewer => live.request('/api/service/rtc', body, { 'x-viewer-id': viewer });
+  const pending = 'b'.repeat(32), another = 'c'.repeat(32);
+  const now = performance.now.bind(performance); let elapsed = 0;
+  t.mock.method(performance, 'now', () => now() + elapsed);
+
+  assert.equal((await request(pending)).status, 200);
+  assert.equal((await request(pending)).status, 429);
+  elapsed = RTC_TIMEOUT + 1;
+  assert.equal((await request(pending)).status, 200);
+  assert.equal((await request(pending)).status, 429);
+  assert.equal((await request(another)).status, 429);
+  assert.equal((await request(live.viewer)).status, 429);
+  assert.equal((await live.rpc('ping')).value.ready, true);
+  assert.equal(app.vncConnections, 0); assert.deepEqual(app.inputCalls, []);
 });
 
 test('a service recheck keeps the old peer usable and admits only one restricted candidate until promotion', async t => {
