@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.mjs';
 
-// Inject only the stalled phase. The page runs the actual transport deadline,
-// cancellation and diagnostics code; other RTC suites exercise real UDP/DTLS.
+// Isolate the stalled phase from native candidate gathering. The page runs
+// the actual deadline, cancellation and diagnostics code.
 for (const phase of ['signaling', 'ice', 'channel']) {
   test(`${phase} timeout identifies the failed phase and closes the peer without activating a desktop`, async ({ page, context }) => {
     const app = await fixture({ webrtc: true });
@@ -24,6 +24,7 @@ for (const phase of ['signaling', 'ice', 'channel']) {
         window.RTCPeerConnection = class extends Native {
           constructor(...args) { super(...args); window.diagnosticPeer = this; }
           async setRemoteDescription() { window.answerApplied = true; }
+          get iceGatheringState() { return 'complete'; }
           get iceConnectionState() { return phase === 'channel' ? 'connected' : 'checking'; }
           get sctp() {
             return phase === 'channel' ? { state: 'connecting', transport: { state: 'connecting', iceTransport: {
@@ -71,6 +72,7 @@ test('terminal fallback displays the UDP timeout phase in connection status and 
       const Native = RTCPeerConnection;
       window.RTCPeerConnection = class extends Native {
         async setRemoteDescription() {}
+        get iceGatheringState() { return 'complete'; }
         get iceConnectionState() { return 'checking'; }
       };
     });
