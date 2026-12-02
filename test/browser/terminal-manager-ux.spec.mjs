@@ -151,3 +151,23 @@ test('a rejected inline rename brings keyboard focus back to the editable name',
     expect(app.inputCalls).toEqual([]);
   } finally { hold.resolve(); await app.close(); }
 });
+
+test('an unread terminal catalog never advertises spare slots or offers a create action', async ({ page }) => {
+  const app = await fixture({ rfb: true, maxTerminals: 2 });
+  let unavailable = true, writes = 0;
+  try {
+    await page.route('**/api/terminals', route => {
+      if (route.request().method() !== 'GET') writes++;
+      return unavailable ? route.fulfill({ status: 503, json: { error: '终端列表暂不可用' } }) : route.continue();
+    });
+    await login(page, app); await manager(page);
+    await expect(page.locator('#terminals-status')).toContainText('终端列表暂不可用');
+    await expect(page.locator('#terminals-summary')).toContainText('名额尚未确认');
+    await expect(page.locator('#create-terminal')).toBeDisabled();
+    await expect(page.locator('#new-terminal-name')).toBeDisabled();
+    await expect(page.locator('#terminal-empty')).toBeHidden();
+    unavailable = false; await page.locator('#refresh-terminals').click();
+    await expect(page.locator('#terminals-summary')).toHaveText('还可新建 1 个终端');
+    await expect(page.locator('#create-terminal')).toBeEnabled(); expect(writes).toBe(0);
+  } finally { await app.close(); }
+});

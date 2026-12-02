@@ -675,6 +675,7 @@ function canInput(focused = false, allowHistory = false) {
 function canManageTerminals(allowPaused = false) {
   return loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && navigator.onLine && panelState === 'online' && controlsState.available && (allowPaused === true || !inputPaused()) && !inputBusy && !terminalBusy && !settingsBusy && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
 }
+function hasTerminalCapacity() { return terminalCatalogVerified && terminalCatalog.length < maxTerminals; }
 function renderInputControls() {
   $('desktop-frame').inert = terminalFocusBusy || pageLeaving || cachedResumePending;
   $('gateway-switch-button').hidden = !document.querySelector('meta[name="gateway-entry"]') || permissions.role === 'temporary';
@@ -684,8 +685,7 @@ function renderInputControls() {
   if (disabled || reviewing) shortcutMenu.close();
   for (const control of [$('terminals-button'), $('create-terminal'), ...$('terminal-list').querySelectorAll('button, input')]) control.disabled = !canManageTerminals() || control.closest('.terminal-row')?.dataset.supported === 'false';
   $('input-terminal').disabled = !canManageTerminals() || inputComposing || views.active.composing || !!confirmation;
-  $('create-terminal').disabled = !canManageTerminals() || terminalCatalog.length >= maxTerminals;
-  $('new-terminal-name').disabled = !canManageTerminals() || terminalCatalog.length >= maxTerminals;
+  $('create-terminal').disabled = $('new-terminal-name').disabled = !canManageTerminals() || !hasTerminalCapacity();
   for (const id of ['refresh-terminals', 'terminal-switch-refresh']) {
     $(id).disabled = !loggedIn;
     $(id).setAttribute('aria-disabled', String(!loggedIn || terminalBusy));
@@ -1398,6 +1398,7 @@ function confirmationValid(pending) {
   if (focused && terminalMode()) return false;
   if (pending.destination && !focused && JSON.stringify(pending.destination) !== JSON.stringify(inputDestination(false))) return false;
   if (['terminal-open', 'terminal-close'].includes(pending.kind) && !terminalCatalog.some(item => item.id === pending.body?.terminalId && item.token === pending.body.terminalToken && item.supported)) return false;
+  if (pending.kind === 'terminal-create' && !hasTerminalCapacity()) return false;
   if (['terminal-open', 'terminal-create', 'terminal-close'].includes(pending.kind)) return canManageTerminals() && !inputComposing && !views.active.composing;
   return pending.kind === 'reconnect' ? panelState === 'online' && navigator.onLine && !maintenancePending && !controlsState.maintenance : !inputBusy && canInput(focused);
 }
@@ -1544,10 +1545,10 @@ function renderTerminalList(previousCatalog = []) {
   select.value = viewSelect.value = selection;
   $('terminal-target-note').textContent = terminalSelectionState === 'closed' ? '终端已关闭，草稿保留；点击末尾“新开终端”可创建 shell。' : terminalMode() ? '输入直接发送到当前网页终端；粘贴与 Enter 提交分开。' : selectedTerminal ? '按键和粘贴发送前会切换到所选终端；关闭的窗口需先重新打开。' : '发送到桌面当前获得焦点的位置。';
   if (selectedTerminal) $('paste-target').value = 'terminal';
-  const terminalCapacityFull = terminalCatalog.length >= maxTerminals;
-  $('terminals-summary').textContent = terminalCapacityFull ? '终端名额已满' : `还可新建 ${maxTerminals - terminalCatalog.length} 个终端`;
+  const terminalCapacityFull = terminalCatalogVerified && !hasTerminalCapacity();
+  $('terminals-summary').textContent = !terminalCatalogVerified ? '终端名额尚未确认' : terminalCapacityFull ? '终端名额已满' : `还可新建 ${maxTerminals - terminalCatalog.length} 个终端`;
   $('create-terminal-form').dataset.full = String(terminalCapacityFull);
-  $('terminal-create-help').textContent = terminalCatalog.length >= maxTerminals ? '终端名额已满，结束不用的终端后可再新建。' : '新建后自动切换到该终端。';
+  $('terminal-create-help').textContent = !terminalCatalogVerified ? '请先刷新列表，核对可用名额。' : terminalCapacityFull ? '终端名额已满，结束不用的终端后可再新建。' : '新建后自动切换到该终端。';
   $('terminal-empty').hidden = terminalCatalog.length > 0 || !terminalCatalogVerified;
   const renameDrafts = new Map();
   for (const terminal of previousCatalog) {
