@@ -602,7 +602,7 @@ $('workspace-layout').addEventListener('change', () => updateDisplayPreferences(
 $('sidebar-top-layout').addEventListener('click', () => updateDisplayPreferences({ workspaceLayout: 'top' }));
 $('close-input-button').addEventListener('click', event => closeWorkspacePanel('input', event.detail > 0));
 $('close-controls-button').addEventListener('click', event => closeWorkspacePanel('tools', event.detail > 0));
-$('tools-fullscreen-button').addEventListener('click', () => { closeWorkspacePanel('tools'); $('fullscreen-button').click(); });
+$('tools-fullscreen-button').addEventListener('click', toggleFullscreen);
 for (const id of ['input-keyboard-button', 'assistant-send-button']) $(id).addEventListener('click', () => setInputDirection('send', true));
 renderDisplayControls();
 
@@ -1817,11 +1817,18 @@ for (const button of document.querySelectorAll('[data-key]')) button.addEventLis
   if (button.dataset.key === 'Ctrl+C') return requestConfirmation('interrupt');
   void inputAction('/api/key', { key: button.dataset.key }, '发送按键', `${button.textContent.trim()} 已发送`);
 });
-$('fullscreen-button').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen().catch(error => toast(error.message, true));
-  else if (document.fullscreenEnabled && $('desktop-card').requestFullscreen) $('desktop-card').requestFullscreen().catch(error => toast(error.message, true));
-  else toast('此浏览器不支持网页全屏，可以横屏或添加到主屏幕使用');
-});
+$('fullscreen-button').addEventListener('click', toggleFullscreen);
+async function toggleFullscreen(event) {
+  const fromTools = event.currentTarget === $('tools-fullscreen-button');
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (document.fullscreenEnabled && $('desktop-card').requestFullscreen) await $('desktop-card').requestFullscreen();
+    else return toast('此浏览器不支持网页全屏，可以横屏或添加到主屏幕使用');
+    if (fromTools && workspacePanels.active === 'tools') closeWorkspacePanel('tools');
+  } catch {
+    toast('浏览器未允许切换全屏，可继续在当前窗口操作。', true);
+  }
+}
 document.addEventListener('codex-desktop-touch-action', event => {
   if (event.target !== $('desktop-frame') || event.detail?.frame !== String(views.active.epoch) || !views.active.loaded || terminalMode() || inputBusy || views.active.composing || !canInput(true)) return;
   if (event.detail.action === 'interrupt') requestConfirmation('interrupt', null, { target: 'focused' });

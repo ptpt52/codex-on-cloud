@@ -110,3 +110,21 @@ test('diagnostic failure stays separate from the live session and repeated refre
     expect(app.inputCalls).toEqual([]); expect(app.managementStats.restarts).toBe(0);
   } finally { release?.(); await app.close(); }
 });
+
+test('refused fullscreen keeps the tools and keyboard focus available', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app); await page.locator('#close-connection').click();
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'fullscreenEnabled', { value: true });
+      document.getElementById('desktop-card').requestFullscreen = () => Promise.reject(new TypeError());
+    });
+    await page.locator('#toggle-controls-button').click();
+    const button = page.locator('#tools-fullscreen-button');
+    await button.focus(); await button.press('Enter');
+    await expect(page.locator('#toast')).toContainText('未允许切换全屏');
+    await expect(page.locator('#workspace-tools')).toBeVisible();
+    await expect(button).toBeFocused();
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
