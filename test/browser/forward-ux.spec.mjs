@@ -163,3 +163,23 @@ test('hiding the page clears the key but preserves input while takeover still cl
     await expect(page.locator('#forward-agent-key')).toHaveValue(''); expect(writes).toBe(0); await other.close();
   } finally { await app.close(); }
 });
+
+test('short rule editors keep focused fields clear of the save actions', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await page.setViewportSize({ width: 390, height: 520 });
+    await login(page, app); await open(page); await page.locator('#forward-rule-add').click();
+    const footer = page.locator('.forward-rule-footer');
+    for (const id of ['forward-target', 'forward-rule-name', 'forward-host']) {
+      const field = page.locator('#' + id); await field.focus(); await expect(field).toBeFocused();
+      const input = await field.boundingBox(), actions = await footer.boundingBox();
+      expect(input.y).toBeGreaterThanOrEqual((await page.locator('#forward-rule-title').boundingBox()).y);
+      expect(input.y + input.height).toBeLessThanOrEqual(actions.y + 1);
+      await expect(page.locator('#forward-create')).toBeInViewport();
+    }
+    await page.locator('#forward-rule-name').fill('确认后保存');
+    await page.locator('#forward-host').press('Enter');
+    await expect(page.locator('#forward-rule-dialog')).toBeHidden();
+    await expect(page.locator('#forward-agent-rules article')).toContainText('确认后保存');
+  } finally { await app.close(); }
+});

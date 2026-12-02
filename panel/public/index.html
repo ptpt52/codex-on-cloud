@@ -430,11 +430,11 @@
           <p class="muted">节点 IP 继承当前节点的提示；助手端默认自动探测，可选择助手上报的网卡地址或手动填写。清空后仅使用自动探测，映射的目标 IP 保持原值。</p>
         </div>
       </details>
-      <div class="forward-rule-footer forward-wide">
-        <p id="forward-rule-effect" class="muted"></p><p id="forward-rule-error" class="error" role="alert" tabindex="-1"></p>
-        <div class="confirmation-actions"><button id="forward-rule-cancel" class="secondary" type="button">取消</button><button id="forward-create" class="primary" type="submit">保存规则</button></div>
-      </div>
     </form>
+    <div class="forward-rule-footer">
+      <p id="forward-rule-effect" class="muted"></p><p id="forward-rule-error" class="error" role="alert" tabindex="-1"></p>
+      <div class="confirmation-actions"><button id="forward-rule-cancel" class="secondary" type="button">取消</button><button id="forward-create" class="primary" type="submit" form="forward-form">保存规则</button></div>
+    </div>
   </dialog>
   <dialog id="forward-agent-confirm" class="files-dialog action-confirmation" aria-labelledby="forward-agent-confirm-title">
     <h2 id="forward-agent-confirm-title"></h2><p id="forward-agent-confirm-description" class="muted"></p><div class="confirmation-actions"><button id="forward-agent-confirm-cancel" class="secondary" type="button" autofocus>取消</button><button id="forward-agent-confirm-accept" class="primary" type="button">确认</button></div>

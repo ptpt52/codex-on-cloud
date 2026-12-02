@@ -192,7 +192,10 @@ a{color:var(--accent-ink)}.files-dialog{background:var(--surface)}
 .forward-advanced-fields{display:grid;gap:10px;padding:4px 0 12px}
 .forward-advanced-fields label{display:block}
 .forward-advanced-fields p,#forward-direction-note,#forward-target-note,#forward-port-policy{font-size:12px}
-.forward-rule-footer{position:sticky;bottom:-25px;z-index:3;background:var(--surface);border-top:1px solid var(--line);padding:12px 0 2px;margin-top:8px}
+#forward-rule-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+#forward-rule-dialog>.dialog-heading{position:static;flex:none}
+#forward-form{min-height:0;overflow-y:auto;overscroll-behavior:contain;align-content:flex-start;padding:3px;scroll-padding:3px}
+.forward-rule-footer{flex:none;border-top:1px solid var(--line);padding:12px 0 2px;margin-top:8px}
 .forward-rule-footer>.muted{font-size:12px}
 .forward-rule-footer .confirmation-actions{margin-top:12px}
 .forward-rule-footer .error:empty{display:none}
@@ -212,7 +215,7 @@ a{color:var(--accent-ink)}.files-dialog{background:var(--surface)}
 .forward-agent-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .forward-agent-actions button{margin:0;min-width:0}
 .forward-rule-remove{margin:0}
-.forward-rule-footer{bottom:-18px;padding:10px 0 0}
+.forward-rule-footer{padding:10px 0 0}
 .forward-rule-footer .confirmation-actions{margin-top:8px}
 .forward-rule-footer .confirmation-actions button{flex:1;min-width:0}
 .forward-form{gap:12px}
@@ -222,6 +225,7 @@ a{color:var(--accent-ink)}.files-dialog{background:var(--surface)}
 #forward-serial-choice-label{grid-column:1/-1}
 }
 #forward-dialog,#forward-rule-dialog{max-height:min(90dvh,calc(var(--workspace-visible-height,100dvh) - 24px))}
+@media(max-height:340px){#forward-rule-dialog[open]{display:block;overflow:auto}#forward-form{overflow:visible}}
 #forward-agent-overflow{font-size:16px}
 .forward-copy-text{box-sizing:border-box;width:100%;min-height:160px;max-height:320px;margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:12px/1.6 ui-monospace,Consolas,monospace;resize:vertical}
 .forward-connection-badge[data-online=true],.forward-rule-state[data-state=active]{color:#116b3c}
