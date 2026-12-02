@@ -32,8 +32,11 @@ test('IME composition sends nothing, paste and Enter remain separate, and oversi
     expect(app.inputCalls[1]).toEqual({ action: 'key', key: 'Enter' });
     await expect(page.locator('#input-status')).toHaveAttribute('data-outcome', 'success');
     await field.fill('中'.repeat(11000));
+    await expect(page.locator('#draft-save-state')).toContainText('请分段粘贴');
     await page.locator('#paste-button').click();
     await expect(page.locator('#input-status')).toContainText('32 KiB');
+    await field.fill('修正后的草稿');
+    await expect(page.locator('#draft-save-state')).not.toContainText('请分段粘贴');
     expect(app.inputCalls).toHaveLength(2);
   } finally { await app.close(); }
 });

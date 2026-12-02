@@ -259,9 +259,16 @@ function beforeDraftUnload(event) {
   if (!draftsAtRisk()) return;
   event.preventDefault(); event.returnValue = '';
 }
+function pasteLimitMessage(text) {
+  if (text.includes('\0')) return '文字含有空字符，请移除后再粘贴。';
+  // A UTF-16 code unit occupies at most three UTF-8 bytes.
+  if (text.length * 3 > 32768 && new TextEncoder().encode(text).length > 32768) return '单次粘贴最多 32 KiB，请分段粘贴。';
+  return '';
+}
 function renderDraftSafety() {
   const risk = draftsAtRisk(), field = $('mobile-input'), backup = !!field.value || terminalState.hasDrafts;
-  const text = risk ? '草稿仅在当前页面；离开前请复制或导出。' : field.value ? '当前草稿已保存在此浏览器标签页。' : terminalState.hasDrafts ? '本节点其他终端的草稿已保留。' : '当前草稿为空。';
+  const saved = risk ? '草稿仅在当前页面；离开前请复制或导出。' : field.value ? '当前草稿已保存在此浏览器标签页。' : terminalState.hasDrafts ? '本节点其他终端的草稿已保留。' : '当前草稿为空。';
+  const text = saved + pasteLimitMessage(field.value);
   if ($('draft-save-state').textContent !== text) $('draft-save-state').textContent = text;
   $('draft-save-state').dataset.saved = String(!risk);
   for (const id of ['copy-draft', 'copy-leave-draft']) $(id).disabled = !field.value || draftCopyBusy || permissions.role === 'temporary';
@@ -1809,7 +1816,8 @@ $('input-dock').addEventListener('pointerdown', event => {
 $('paste-button').addEventListener('click', () => {
   const text = $('mobile-input').value;
   if (!text) return inputMessage('rejected', '先输入要粘贴的文字');
-  if (text.includes('\0') || new TextEncoder().encode(text).length > 32768) return inputMessage('rejected', '请输入不超过 32 KiB 的文字');
+  const problem = pasteLimitMessage(text);
+  if (problem) return inputMessage('rejected', problem);
   void inputAction('/api/paste', { text, target: $('paste-target').value }, '粘贴', '已粘贴。确认内容后，按 Enter 提交');
 });
 for (const button of document.querySelectorAll('[data-key]')) button.addEventListener('click', () => {
