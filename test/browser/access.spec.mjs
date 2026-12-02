@@ -178,3 +178,21 @@ test('an incomplete successful settings response requires a fresh read and never
     await expect(page.locator('#temporary-save')).toBeEnabled(); expect(writes).toBe(1); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('access settings can recover in place with a read and no repeated write', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let reads = 0, writes = 0;
+  try {
+    await login(page, app); await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await page.route('**/api/security', async route => {
+      if (++reads === 1) await route.fulfill({ status: 503, json: { error: '暂时无法读取设置' } });
+      else await route.continue();
+    });
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/security/')) writes++; });
+    await page.locator('#toggle-controls-button').click(); await page.locator('#access-settings-button').click();
+    const retry = page.locator('#access-retry');
+    await expect(retry).toBeVisible(); await expect(page.locator('#temporary-save')).toBeDisabled();
+    await retry.focus(); await retry.press('Enter');
+    await expect(page.locator('#screen-lock-enabled')).toBeFocused(); await expect(retry).toBeHidden();
+    await expect(page.locator('#temporary-save')).toBeEnabled(); expect(reads).toBe(2); expect(writes).toBe(0);
+  } finally { await app.close(); }
+});

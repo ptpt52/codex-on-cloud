@@ -3,6 +3,7 @@ import { entryURL } from './entry-path.js';
 export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabled, claim, changed, activity = () => {}, toast }) {
   const $ = id => document.getElementById(id), dialog = $('access-dialog'), unlockDialog = $('unlock-dialog'), confirmation = $('access-confirm');
   const lockButton = $('screen-lock-button');
+  const retry = $('access-retry');
   let controller, unlockController, busy = false, loading = false, locking = false, unlocking = false, current, confirmResolve, sharedCredential, savingSection = '';
   const clearPasswords = () => { $('screen-lock-password').value = $('temporary-password').value = $('temporary-share').value = ''; $('temporary-share').hidden = true; sharedCredential = null; $('temporary-copy').disabled = true; };
   function closeConfirmation() { if (confirmation.open) confirmation.close(); if (confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); } }
@@ -16,6 +17,8 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     if ((!canUnlock() || !needsUnlock()) && unlockDialog.open) unlockDialog.close();
     for (const id of ['screen-lock-save', 'temporary-save']) $(id).disabled = busy || loading || !current || !allowed();
     const disabled = busy || loading || !current || !allowed();
+    if (!loading) retry.hidden = !!current || busy || !dialog.open || !allowed();
+    retry.setAttribute('aria-disabled', String(loading));
     for (const input of dialog.querySelectorAll('.access-form input, .access-form select')) input.disabled = disabled;
     $('screen-lock-password').disabled = disabled || !$('screen-lock-enabled').checked;
     $('screen-lock-password').required = $('screen-lock-enabled').checked && !!current && !current.screen.configured;
@@ -31,7 +34,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   }
   function render(value) {
     const screen = value?.screen, temporary = value?.temporary;
-    if (typeof screen?.enabled !== 'boolean' || typeof screen.configured !== 'boolean' || typeof temporary?.enabled !== 'boolean' || typeof temporary.active !== 'boolean' || typeof temporary.username !== 'string' || temporary.expires !== null && !Number.isSafeInteger(temporary.expires)) throw new Error('访问设置响应无效，请关闭后重新打开。');
+    if (typeof screen?.enabled !== 'boolean' || typeof screen.configured !== 'boolean' || typeof temporary?.enabled !== 'boolean' || typeof temporary.active !== 'boolean' || typeof temporary.username !== 'string' || temporary.expires !== null && !Number.isSafeInteger(temporary.expires)) throw new Error('访问设置响应无效，请重新读取。');
     current = value; $('screen-lock-enabled').checked = value.screen.enabled;
     $('screen-lock-current').textContent = screen.enabled ? '已开启' : '未开启'; $('screen-lock-current').dataset.active = String(screen.enabled);
     $('screen-lock-password').placeholder = value.screen.configured ? '留空保留已配置密码；新密码 4–128 个字符' : '请设置 4–128 个字符的屏幕锁密码';
@@ -41,11 +44,19 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   }
   async function open() {
     if (!allowed() || busy || loading) return;
-    current = null; loading = true; clearPasswords(); $('access-status').textContent = '正在读取…'; dialog.showModal(); update();
+    current = null; loading = true; clearPasswords(); $('access-status').textContent = '正在读取…';
+    if (!dialog.open) { retry.hidden = true; dialog.showModal(); }
+    update();
     controller?.abort(); const request = new AbortController(); controller = request;
     try { const value = await api('/api/security', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(8000)]) }); if (allowed() && dialog.open && controller === request) { render(value); $('access-status').textContent = ''; } }
-    catch (error) { if (!request.signal.aborted && dialog.open) $('access-status').textContent = error.name === 'TimeoutError' ? '读取访问设置超时，请关闭后重新打开；尚未修改设置。' : error.message; }
-    finally { if (controller === request) controller = null; loading = false; update(); }
+    catch (error) { if (controller === request && dialog.open) $('access-status').textContent = error.name === 'TimeoutError' ? '读取超时，请重新读取设置。' : error.message; }
+    finally {
+      if (controller === request) {
+        const focusSettings = current && document.activeElement === retry;
+        controller = null; loading = false; update();
+        if (focusSettings && dialog.open) $('screen-lock-enabled').focus();
+      }
+    }
   }
   function unlock() {
     if (!canUnlock() || !needsUnlock() || unlockDialog.open) return;
@@ -71,8 +82,9 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   for (const id of ['unlock-cancel', 'unlock-close']) $(id).addEventListener('click', () => unlockDialog.close());
   unlockDialog.addEventListener('close', () => { unlockController?.abort(); unlockController = null; $('unlock-password').value = ''; });
   $('access-settings-button').addEventListener('click', () => void open());
+  retry.addEventListener('click', () => { if (dialog.open && !current) void open(); });
   $('access-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { controller?.abort(); controller = null; closeConfirmation(); clearPasswords(); });
+  dialog.addEventListener('close', () => { if (dialog.open) return; controller?.abort(); controller = null; loading = false; closeConfirmation(); clearPasswords(); });
   lockButton.addEventListener('click', async () => {
     if (!allowed() || !lockEnabled() || busy || locking) return;
     locking = true; update(); activity();
@@ -104,7 +116,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
       if (needsUnlock()) { toast('屏幕锁已更新，请输入锁密码继续操作'); unlock(); }
     } catch (error) {
       if (!request.signal.aborted && dialog.open) {
-        if (error.outcome !== 'rejected') { current = null; clearPasswords(); $('access-status').textContent = '保存结果未知，请关闭并重新打开设置确认；不要重复提交。'; }
+        if (error.outcome !== 'rejected') { current = null; clearPasswords(); $('access-status').textContent = '保存结果未知，请重新读取设置核对。'; }
         else $('access-status').textContent = error.message;
       }
     }
