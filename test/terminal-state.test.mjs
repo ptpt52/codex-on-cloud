@@ -20,6 +20,22 @@ test('node draft persistence has bounded namespace count and preserves prior nod
   assert.equal(createTerminalState(storage, '0'.repeat(32)).read(main), 'keep');
 });
 
+test('a new node draft can reclaim a selection-only record at the node limit', () => {
+  const storage = memory(); Object.defineProperty(storage, 'length', { get: () => storage.map.size }); storage.key = index => [...storage.map.keys()][index] ?? null;
+  const id = n => n.toString(16).padStart(32, '0');
+  for (let n = 0; n < 16; n++) {
+    const state = createTerminalState(storage, id(n)); state.choose(main);
+    if (n !== 9) state.save(main, 'keep ' + n);
+  }
+  const next = createTerminalState(storage, id(16));
+  next.save(main, 'new draft');
+  assert.equal(next.persistenceFailed, false);
+  assert.equal(storage.length, 16);
+  assert.equal(createTerminalState(storage, id(16)).read(main), 'new draft');
+  for (let n = 0; n < 16; n++) assert.equal(createTerminalState(storage, id(n)).read(main), n === 9 ? '' : 'keep ' + n);
+  assert.equal(createTerminalState(storage, id(9)).selection, null);
+});
+
 test('terminal drafts and selection survive reconstruction without crossing identities', () => {
   const storage = memory(), state = createTerminalState(storage);
   assert.equal(state.save(main, '主终端\n中文'), true); state.save(auxiliary, '日志'); state.choose(auxiliary);

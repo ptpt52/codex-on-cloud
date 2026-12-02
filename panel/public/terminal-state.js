@@ -11,6 +11,14 @@ export function validTerminalIdentity(value) {
 }
 const keyOf = value => value.id ? `${value.id}:${value.token}` : 'window';
 const windowIdentity = { id: '', token: '' };
+function selectionOnly(raw) {
+  if (!raw || raw.length > 256) return false;
+  try {
+    const value = JSON.parse(raw);
+    return value?.version === 1 && Array.isArray(value.drafts) && value.drafts.length === 0 &&
+      (value.selection === null || validTerminalIdentity(value.selection));
+  } catch { return false; }
+}
 
 // Text stays in this browser tab. The server receives neither this state nor
 // stale drafts; selecting a target never sends any terminal input.
@@ -43,9 +51,20 @@ export function createTerminalState(storage, nodeId = '') {
       if (nodeId) {
         if (!Number.isInteger(storage.length) || storage.length > 256) throw Error('Draft storage metadata limit');
         const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter(key => key?.startsWith(TERMINAL_STATE_KEY + '.'));
-        if (!keys.includes(storageKey) && keys.length >= NODE_DRAFT_LIMIT) throw Error('Node draft limit');
-        const total = keys.filter(key => key !== storageKey).reduce((sum, key) => sum + (storage.getItem(key)?.length || 0), raw.length);
+        const full = !keys.includes(storageKey) && keys.length >= NODE_DRAFT_LIMIT;
+        let total = raw.length, reclaim;
+        for (const key of keys) {
+          if (key === storageKey) continue;
+          const saved = storage.getItem(key);
+          const length = saved?.length || 0;
+          // When saving text, reclaim a selection-only record before turning
+          // down a new draft. A node that contains text never loses its slot.
+          if (!reclaim && full && drafts.size && keys.length === NODE_DRAFT_LIMIT && selectionOnly(saved)) reclaim = key;
+          else total += length;
+        }
+        if (full && !reclaim) throw Error('Node draft limit');
         if (total > STATE_LIMIT) throw Error('Node draft byte limit');
+        if (reclaim) storage.removeItem(reclaim);
       }
       storage.setItem(storageKey, raw);
       if (!nodeId) storage.removeItem('codex-cloud.draft');
