@@ -34,11 +34,15 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
  if (!Number.isSafeInteger(maxDownload) || maxDownload < FILE_MAX || maxDownload > FILE_DOWNLOAD_MAX) throw Error('文件下载能力无效');
  let active,id=0,recoverable=false,cancelingId=0,cancelTimer;
  const unknown=()=>Object.assign(Error('文件直连已断开，结果未知；请检查文件状态后手动重试'),{outcome:'unknown'});
- const settle=(err,result)=>{if(!active)return;const entry=active;active=null;clearTimeout(entry.timer);entry.signal?.removeEventListener('abort',entry.abort);entry.readController?.abort(err);if(err&&entry.sink)try{void Promise.resolve(entry.sink.abort(err)).catch(()=>{});}catch{}err?entry.reject(err):entry.resolve(result);};
+ const validSink = sink => !!sink && ['write','close','abort'].every(key => typeof sink[key] === 'function');
+ const abortSink = (sink, reason) => { try { void Promise.resolve(sink?.abort(reason)).catch(() => {}); } catch {} };
+ const settle=(err,result)=>{if(!active)return;const entry=active;active=null;clearTimeout(entry.timer);entry.signal?.removeEventListener('abort',entry.abort);entry.readController?.abort(err);if(err){entry.sinkController?.abort(err);abortSink(entry.sink,err);}err?entry.reject(err):entry.resolve(result);};
  const wire=createFileWire(channel,{timedOut(err){if(active)cancel(active,err);else wire.close(err);},failed(err){clearTimeout(cancelTimer);settle(err);failed(recoverable);},async chunk(bytes){
   if(cancelingId)return;
   const entry=active;
-  if(!entry||entry.direction!=='download'||!entry.started||entry.received+bytes.length>entry.size||entry.received+bytes.length>(entry.sink?maxDownload:FILE_MAX))throw unknown();
+  if(!entry||entry.direction!=='download'||!entry.started||entry.received+bytes.length>entry.size)throw unknown();
+  if(entry.sinkReady)await entry.sinkReady;
+  if(active!==entry)return;
   if(entry.sink){try{await entry.sink.write(bytes);}catch(err){cancel(entry,err);return;}}
   else entry.buffer.append(bytes);
   if(active!==entry)return;
@@ -62,7 +66,21 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
     cancel(entry,Object.assign(Error('文件大小已变化，请刷新列表后重试'),{status:412,outcome:'rejected'}));return;
    }
    entry.started=true;entry.progressAt=performance.now();
-   if(entry.direction==='download'){if(!entry.sink)entry.buffer=createFileBuffer(entry.size);entry.progress?.(0,entry.size);}
+   if(entry.direction==='download'){
+    // No browser download is created until the peer has verified the
+    // selected file. The wire retains at most one receive window meanwhile.
+    if(entry.prepareSink){
+     const controller=entry.sinkController=new AbortController();
+     entry.sinkReady=Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();return entry.prepareSink(controller.signal);
+     }).then(sink => {
+      if(!validSink(sink))throw unknown();
+      if(active!==entry){abortSink(sink,controller.signal.reason);return;}
+      entry.sink=sink;
+     }).catch(err => cancel(entry,err || unknown()));
+    }else if(!entry.sink)entry.buffer=createFileBuffer(entry.size);
+    entry.progress?.(0,entry.size);
+   }
    if(entry.direction==='upload')void(async()=>{
     async function* source(){
      for(let offset=0;offset<entry.size;offset+=FILE_READ_BLOCK){
@@ -84,6 +102,8 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
   }
   if(value.type!=='done'||entry.finishing||!entry.started||entry.direction==='upload'&&(!entry.endSent||entry.received!==entry.size)||entry.direction==='download'&&(entry.received!==entry.size||value.size!==entry.size))throw unknown();
   entry.finishing=true;
+  if(entry.sinkReady)await entry.sinkReady;
+  if(active!==entry)return;
   if(entry.sink){try{await entry.sink.close();}catch(err){cancel(entry,err);return;}if(active===entry)settle(null);}
   else settle(null,entry.direction==='download'?entry.buffer.blob():uploadResult({ok:true,name:value.name}));
  }});
@@ -98,13 +118,14 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
  }
  function transfer(direction,name,size,file,upload,signal,helper,progress,sink,version){
   if(signal?.aborted)return Promise.reject(signal.reason||unknown());
-  if(!wire.ready||active||cancelingId||id>=2147483647||!Number.isSafeInteger(size)||size<0||size>(direction==='download'&&sink?maxDownload:FILE_MAX)||sink&&(!['write','close','abort'].every(key=>typeof sink[key]==='function')||direction!=='download'))return Promise.reject(Object.assign(Error('文件直连繁忙、未就绪或文件超过大小限制（普通传输 50 MiB，大文件下载 1 GiB）'),{outcome:'rejected'}));
+  const prepareSink=typeof sink==='function'?sink:undefined;
+  if(!wire.ready||active||cancelingId||id>=2147483647||!Number.isSafeInteger(size)||size<0||size>(direction==='download'&&sink?maxDownload:FILE_MAX)||sink&&(!prepareSink&&!validSink(sink)||direction!=='download'))return Promise.reject(Object.assign(Error('文件直连繁忙、未就绪或文件超过大小限制（普通传输 50 MiB，大文件下载 1 GiB）'),{outcome:'rejected'}));
   if(direction==='upload'&&size>0&&pendingReads>=FILE_READ_LIMITS.pending)return Promise.reject(readError('file_read_busy','rejected'));
   if(version!==undefined&&(!versionedDownloads||!validFileVersion(version)))return Promise.reject(Object.assign(Error('当前文件通道无法核对所选版本'),{outcome:'rejected'}));
   wire.resetMetrics();
   return new Promise((resolve,reject)=>{
    const abort=()=>cancel(entry,signal?.reason||unknown());
-   const entry=active={id:++id,direction,size,file,sink,helper:!!helper,received:0,readMs:0,started:false,endSent:false,readController:direction==='upload'?new AbortController():undefined,signal,abort,progress,resolve,reject,timer:setTimeout(abort,direction==='download'&&size>FILE_MAX?FILE_DOWNLOAD_TIMEOUT:300000)};
+   const entry=active={id:++id,direction,size,file,sink:prepareSink?undefined:sink,prepareSink,helper:!!helper,received:0,readMs:0,started:false,endSent:false,readController:direction==='upload'?new AbortController():undefined,signal,abort,progress,resolve,reject,timer:setTimeout(abort,direction==='download'&&size>FILE_MAX?FILE_DOWNLOAD_TIMEOUT:300000)};
    signal?.addEventListener('abort',abort,{once:true});
    try{wire.send({type:'start',id:entry.id,direction,name,size,...(window>4?{window}:{}),...(direction==='upload'?{upload:uploadOptions(upload)}:{}),...(helper?{helper}:{}),...(version?{version}:{})});}catch(err){settle(err);wire.close();}
   });

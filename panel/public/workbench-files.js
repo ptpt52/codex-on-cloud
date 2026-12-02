@@ -270,7 +270,6 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     const generation = state().generation, controller = new AbortController();
     const transfer = fileTransfer = { controller, path: client ? 'direct' : 'https' };
     const timer = setTimeout(() => controller.abort('timeout'), large ? FILE_DOWNLOAD_TIMEOUT : 300000), downloadTrace = createUploadTrace(trace);
-    let sink;
     changed();
     const current = () => !disposed && fileTransfer === transfer && generation === state().generation && state().loggedIn && !state().accessExpired;
     const progress = fileProgress.start({ name: file.name, size: file.size, direction: 'download', route: client ? 'WebRTC' : 'HTTPS', cancel: () => controller.abort('user') });
@@ -280,9 +279,9 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     try {
       let blob;
       if (large) {
-        sink = await createDownloadSink(file.name, file.size, controller.signal, reason => controller.abort(reason));
-        if (!current() || controller.signal.aborted) { sink.abort(); return; }
-        await client.downloadTo(file.name, file.size, sink, controller.signal, report, version);
+        await client.downloadTo(file.name, file.size,
+          signal => createDownloadSink(file.name, file.size, signal, reason => controller.abort(reason)),
+          controller.signal, report, version);
       } else blob = client ? await client.download(file.name, file.size, controller.signal, report, version)
         : await api(fileDownloadPath(file.name, version), { signal: controller.signal, progress: report, downloadSize: file.size, downloadVersion: version });
       if (!current() || controller.signal.aborted) { progress.end(large ? '下载已取消，请在浏览器下载列表核对文件。' : '下载已取消，未生成下载文件。'); return; }
@@ -290,7 +289,6 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       transfer.confirmed = true;
       downloadTrace.end(undefined, undefined, 'confirmed'); progress.end('下载完成，已交给浏览器保存。', true); $('upload-status').textContent = `下载完成：${file.name}`;
     } catch (error) {
-      sink?.abort(error);
       const { reason, status, outcome } = downloadFailure(error, controller.signal);
       downloadTrace.end(reason, status, outcome);
       const canceled = outcome === 'canceled';

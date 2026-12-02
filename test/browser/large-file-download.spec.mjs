@@ -134,6 +134,8 @@ test('large-file selection verifies its listed version and logs HTTPS handoff an
   test.setTimeout(60000);
   const app = await fixture({ webrtc: true, mode: 'terminal' });
   const name = 'listed.bin', size = 51 * 1024 * 1024;
+  let bridges = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/file-download/bridge.html')) bridges++; });
   app.files.set(name, Buffer.alloc(size, 11));
   app.files.set('removed.bin', Buffer.from('old'));
   try {
@@ -162,8 +164,6 @@ test('large-file selection verifies its listed version and logs HTTPS handoff an
     await expect(page.locator('#upload-status')).toContainText('文件不存在');
     await expect(page.locator('#file-transport')).toContainText('大文件下载最多 1 GiB', { timeout: 10000 });
     app.files.set(name, Buffer.alloc(size, 29));
-    // A rejected body can leave a browser download entry that never settles
-    // through Playwright. Check the application result and bridge cleanup.
     await direct(name).press('Enter');
     await expect(page.locator('#upload-status')).toContainText('文件已变化');
     const downloads = async () => (await events()).filter(event => event.direction === 'download');
@@ -178,5 +178,6 @@ test('large-file selection verifies its listed version and logs HTTPS handoff an
     expect(JSON.stringify(await downloads())).not.toContain(name);
     expect((await downloads()).filter(event => event.type === 'file-handoff')).toHaveLength(1);
     await expect(page.locator('iframe[title="文件下载"]')).toHaveCount(0);
+    expect(bridges).toBe(0);
   } finally { await app.close(); }
 });

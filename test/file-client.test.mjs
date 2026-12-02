@@ -42,8 +42,9 @@ test('a legacy ready size mismatch sends an explicit recoverable cancel', async 
 test('a slow download sink applies receive-window backpressure and cancellation cannot close or finish its partial file', async t => {
  const a=new Channel(),b=new Channel();a.peer=b;b.peer=a;
  const client=createFileClient(a,()=>{},{window:16,maxDownload:FILE_DOWNLOAD_MAX});
- let writes=0,closed=0,aborted=0,release,entered;
+ let writes=0,closed=0,aborted=0,release,entered,allowPreparation,beginPreparation;
  const started=new Promise(resolve=>entered=resolve),held=new Promise(resolve=>release=resolve),controller=new AbortController();
+ const preparing=new Promise(resolve=>beginPreparation=resolve),prepared=new Promise(resolve=>allowPreparation=resolve);
  const sink={async write(){writes++;entered();await held;},close(){closed++;},abort(){aborted++;release();}};
  let sending;
  const server=createFileWire(b,{failed(){},chunk(){},control(value){
@@ -55,10 +56,33 @@ test('a slow download sink applies receive-window backpressure and cancellation 
   if(value.type==='cancel')server.send({type:'cancelled',id:value.id});
  }});
  t.after(()=>{release();client.close();server.close();});
- const saving=client.downloadTo('large.bin',FILE_MAX+1,sink,controller.signal);void saving.catch(()=>{});
+ const saving=client.downloadTo('large.bin',FILE_MAX+1,async () => {
+  beginPreparation();await prepared;return sink;
+ },controller.signal);void saving.catch(()=>{});
+ await preparing;await new Promise(setImmediate);assert.equal(writes,0);allowPreparation();
  await started;await new Promise(setImmediate);assert.equal(writes,1);assert.equal(closed,0);
  controller.abort(Error('user stopped save'));await assert.rejects(saving,/user stopped save/);await new Promise(setImmediate);
  assert.equal(aborted,1);assert.equal(closed,0);assert.equal(writes,1);server.close();await assert.rejects(sending);
+});
+
+test('canceling while the save is opening disposes a late sink exactly once', async t => {
+ const a=new Channel(),b=new Channel();a.peer=b;b.peer=a;
+ const controller=new AbortController(), client=createFileClient(a,()=>{},{maxDownload:FILE_DOWNLOAD_MAX});
+ t.after(()=>client.close());
+ b.addEventListener('message',({data})=>{
+  const value=JSON.parse(data);
+  if(value.type==='start')b.send(JSON.stringify({type:'ready',id:value.id,size:value.size}));
+  if(value.type==='cancel')b.send(JSON.stringify({type:'cancelled',id:value.id}));
+ });
+ let started,release,aborted=0;
+ const preparing=new Promise(resolve=>started=resolve), sink=new Promise(resolve=>release=resolve);
+ const saving=client.downloadTo('large.bin',FILE_MAX+1,signal=>{started(signal);return sink;},controller.signal);
+ const preparationSignal=await preparing;
+ const reason=Error('cancel preparation');
+ controller.abort(reason);await assert.rejects(saving,/cancel preparation/);
+ assert.equal(preparationSignal.reason,reason);
+ release({write(){assert.fail('unexpected write');},close(){assert.fail('unexpected close');},abort(error){assert.equal(error,reason);aborted++;}});
+ await new Promise(setImmediate);assert.equal(aborted,1);
 });
 
 test('canceled and closed file clients keep pending native reads charged across retries until settlement', async t => {
