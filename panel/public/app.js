@@ -1786,8 +1786,15 @@ $('login-form').addEventListener('submit', event => {
   void action($('login-button'), async () => {
     $('login-error').textContent = '';
     const signal = AbortSignal.timeout(8000);
-    try { await showWorkspace(await api('/api/login', { method: 'POST', body: { username: $('username').value, password: $('password').value }, signal })); }
-    catch (error) { $('login-error').textContent = signal.aborted ? '登录验证超时，结果尚未确认；请检查网络后手动重试，不会自动重发。' : error.message; }
+    const password = $('password'), credentials = { username: $('username').value, password: password.value };
+    try { await showWorkspace(await api('/api/login', { method: 'POST', body: credentials, signal })); }
+    catch (error) {
+      $('login-error').textContent = signal.aborted ? '登录验证超时，结果尚未确认；请检查网络后手动重试，不会自动重发。' : error.message;
+      if (error.status === 401 && !$('login-view').hidden && password.value === credentials.password &&
+          $('username').value === credentials.username && [document.body, $('login-button'), password].includes(document.activeElement)) {
+        password.focus(); password.select();
+      }
+    }
   });
 });
 $('logout-button').addEventListener('click', () => { rememberDraft(); if (draftsAtRisk()) leaveWorkspace('logout'); else requestConfirmation('logout'); });

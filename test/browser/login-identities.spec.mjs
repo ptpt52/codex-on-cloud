@@ -131,3 +131,19 @@ test('one domain presents separate center and node login identities while retain
     await Promise.all([a.close(), b.close(), center?.close()]); await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('rejected node login returns to the password for a keyboard retry', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await page.goto(app.config.origin);
+    const field = page.locator('#password');
+    await field.fill('incorrect');
+    await page.locator('#login-button').click();
+    await expect(page.locator('#login-error')).toContainText('用户名或密码错误');
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([0, 9]);
+    await page.keyboard.insertText(app.config.password);
+    await field.press('Enter');
+    await expect(page.locator('#workspace-view')).toBeVisible();
+  } finally { await app.close(); }
+});
