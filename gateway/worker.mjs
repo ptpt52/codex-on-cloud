@@ -59,7 +59,8 @@ export function createGateway({ config: source, assets = {}, request: upstream =
       if (pinned && (!/^[a-f0-9]{32}$/.test(pinned) || !/^Bearer (?:[a-f0-9]{32}\.)?[A-Za-z0-9_-]{43}$/.test(request.headers.get('authorization') || ''))) return error(400, '助手节点身份无效');
       node = await gatewayDeadline(request.signal, 4000, async signal => {
         const result = await stub.fetch(new Request('https://registry.internal/route' + (pinned ? '?node=' + pinned : ''), { signal }), { signal });
-        if (!result.ok) throw Error(); return gatewayJSON(result, 2048, signal);
+        if (!result.ok) { void result.body?.cancel().catch(() => {}); throw Error(); }
+        return gatewayJSON(result, 2048, signal);
       });
       // During a deferred DO update an older registry may ignore ?node and
       // return the browser default. Never forward a pinned request there.
@@ -89,7 +90,7 @@ export function createGateway({ config: source, assets = {}, request: upstream =
       const result = await upstream(new Request(destination, { method: request.method, headers: forwarded, body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body, redirect: 'manual', duplex: 'half', signal: request.signal }), { signal: request.signal });
       // A 101 Response retains its WebSocket object and streams frames directly.
       if (result.status === 101) return result;
-      if (result.headers.get('x-codex-node-id') !== node.id) { await result.body?.cancel().catch(() => {}); throw Error('unexpected upstream identity'); }
+      if (result.headers.get('x-codex-node-id') !== node.id) { void result.body?.cancel().catch(() => {}); throw Error('unexpected upstream identity'); }
       return result;
     } catch {
       if (request.method === 'GET' && url.pathname === '/' && !request.headers.has('upgrade')) return reply(303, '', 'text/plain', { location: GATEWAY_PREFIX + '?unavailable=1' });

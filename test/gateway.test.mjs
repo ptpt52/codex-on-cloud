@@ -239,6 +239,22 @@ test('backend failures do not replay mutations; navigation reaches the independe
   assert.equal((await h.fetch(h.origin + '/', { headers: { 'x-codex-gateway-hop': '1' } })).status, 508); assert.equal(calls, 2);
 });
 
+test('a mismatched backend response is rejected even if body cancellation never settles', { timeout: 2000 }, async () => {
+  let calls = 0, canceled = false;
+  const h = await setup({ request: async () => {
+    calls++;
+    return new Response(new ReadableStream({ cancel() { canceled = true; return new Promise(() => {}); } }),
+      { headers: { 'x-codex-node-id': entry(2).id } });
+  } });
+  await h.register(entry(1), key(1), h.codeValue.key);
+  await h.select(entry(1).id);
+  const response = await h.fetch(h.origin + '/api/key', { method: 'POST', headers: { origin: h.origin }, body: '{}' });
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).outcome, 'unknown');
+  assert.equal(canceled, true);
+  assert.equal(calls, 1);
+});
+
 test('backend allowlisting rejects same-entry loops, arbitrary domains, unsafe URLs and unbounded node metadata', () => {
   const config = gatewayConfig({ version: 1, origin: 'https://desk.example.test', backendZone: 'example.test' });
   for (const url of [config.origin, 'http://node.example.test', 'https://arbitrary.test', 'https://node.example.test/path', 'https://user:password@node.example.test', 'https://127.0.0.1']) assert.throws(() => gatewayBackend(url, config));
