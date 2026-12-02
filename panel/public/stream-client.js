@@ -564,8 +564,10 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     },
   });
   const networkRefresh = createRTCNetworkRefresh({
+    // Recovery can already promote the prepared peer while the relay is active.
+    // Start a refresh only for a direct path that has completed its handoff.
     allowed: () => !ended && !recheck.running && !directController && !directHalted && canTryDirect() &&
-      !!active?.ready && !!peers.get('direct')?.ready && !targetPending && waitReason() !== 'standby',
+      active?.kind === 'direct' && active.ready && !targetPending && waitReason() !== 'standby',
     refresh: async reason => { await recheck.run(undefined, { automatic: reason }); scheduleDirect(); },
   });
   function wake(event) {

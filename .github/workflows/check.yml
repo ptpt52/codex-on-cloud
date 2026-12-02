@@ -130,9 +130,12 @@ jobs:
           - target: chromium-phone-2
             engine: chromium
             projects: --project=chromium-phone --shard=2/2
-          - target: chromium-tablet
+          - target: chromium-tablet-1
             engine: chromium
-            projects: --project=chromium-tablet
+            projects: --project=chromium-tablet --shard=1/2
+          - target: chromium-tablet-2
+            engine: chromium
+            projects: --project=chromium-tablet --shard=2/2
           - target: firefox-1
             engine: firefox
             projects: --project=firefox-desktop --shard=1/2

@@ -136,6 +136,7 @@ test('a lost direct completion never retries over HTTPS or replaces the working 
     await page.route('**/api/forward/download/**', route => { httpBodies++; return route.abort(); });
     await login(page, app);
     await expect(page.locator('#forward-download-status')).toContainText('WebRTC 加密通道已就绪', { timeout: 15000 });
+    await expect(page.locator('#connection-status')).toContainText('桌面在线', { timeout: 15000 });
     const source = await page.locator('#desktop-frame').getAttribute('src');
     await helperLink(page).click(); await expect(page.locator('#forward-download-status')).toContainText('手动重试', { timeout: 15000 });
     await page.locator('#forward-close').click(); await expect(page.locator('#connection-status')).toContainText('桌面在线');
