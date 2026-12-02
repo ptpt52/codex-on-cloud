@@ -24,6 +24,19 @@ test('center deadline covers a response that keeps sending bytes', async t => {
   await assert.rejects(centerRequest(`http://127.0.0.1:${server.address().port}`, { timeout: 80, signal: AbortSignal.timeout(1500) }), { message: '中心请求超时', code: 'ETIMEDOUT' });
 });
 
+test('center rejects an oversized declared body before waiting for bytes and accepts a bodyless HEAD', { timeout: 2000 }, async t => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-length': '16385' });
+    if (req.method === 'HEAD') res.end();
+    else res.flushHeaders();
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await assert.rejects(centerRequest(url), /超过 16 KiB/);
+  assert.equal((await centerRequest(url, { method: 'HEAD' })).body, null);
+});
+
 test('loopback URL validation agrees on IPv4, localhost and bracketed IPv6 without admitting remote HTTP', () => {
   for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(isLoopbackHostname(new URL('http://' + host + ':17500').hostname), true);
   for (const host of ['localhost.example.test', 'evil.localhost', '192.168.1.5', '203.0.113.5', '[::]', '[2001:db8::1]', '[::ffff:127.0.0.1]']) {

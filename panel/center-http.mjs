@@ -5,6 +5,7 @@ import { X509Certificate } from 'node:crypto';
 import { isLoopbackHostname } from '../selfhost/client-address.mjs';
 
 export const CA_LIMIT = 256 * 1024;
+const CENTER_RESPONSE_LIMIT = 16 * 1024;
 export function readCenterCA(file, { privateFile = false } = {}) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -30,13 +31,19 @@ export function centerRequest(target, { ca, timeout = 10000, ...options } = {}) 
     let connected = false, timer;
     const finish = (error, value) => { clearTimeout(timer); error ? reject(error) : resolve(value); };
     const request = (url.protocol === 'https:' ? https : http).request(url, { agent: false, ...options, ca, rejectUnauthorized: true, timeout, signal: options.signal }, response => {
-      const chunks = []; let size = 0;
-      response.on('data', chunk => { size += chunk.length; if (size > 16384) response.destroy(Error('中心响应超过 16 KiB')); else chunks.push(chunk); });
+      const noBody = options.method === 'HEAD' || [204, 205, 304].includes(response.statusCode);
+      const oversize = () => response.destroy(Error('中心响应超过 16 KiB'));
+      response.on('error', error => finish(error));
+      if (!noBody && Number(response.headers['content-length']) > CENTER_RESPONSE_LIMIT) { oversize(); return; }
+      const bytes = Buffer.allocUnsafe(CENTER_RESPONSE_LIMIT); let size = 0;
+      response.on('data', chunk => {
+        if (chunk.length > bytes.length - size) { oversize(); return; }
+        chunk.copy(bytes, size); size += chunk.length;
+      });
       response.on('end', () => {
-        try { finish(null, new Response([204, 205, 304].includes(response.statusCode) ? null : Buffer.concat(chunks), { status: response.statusCode, headers: response.headers })); }
+        try { finish(null, new Response(noBody ? null : bytes.subarray(0, size), { status: response.statusCode, headers: response.headers })); }
         catch (error) { finish(error); }
       });
-      response.on('error', error => finish(error));
     });
     // Socket inactivity alone lets a slow drip extend a control operation
     // indefinitely. One absolute budget includes DNS, TLS, headers and body.
