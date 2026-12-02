@@ -117,6 +117,8 @@ for (const failure of [false, true]) test(`reconnect probes a fresh service asso
     await expect.poll(() => page.evaluate(() => window.serviceLink.ready)).toBe(true);
     await page.evaluate(() => {
       window.initialService = window.serviceLink.transport;
+      // Exercise adoption with a slower live path, independently of runner RTT.
+      Object.defineProperty(window.initialService.health, 'rttMs', { value: 1000 });
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online'));
       for (let n = 0; n < 30; n++) window.dispatchEvent(new Event('online'));

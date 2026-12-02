@@ -162,9 +162,9 @@ test('large-file selection verifies its listed version and logs HTTPS handoff an
     await expect(page.locator('#upload-status')).toContainText('文件不存在');
     await expect(page.locator('#file-transport')).toContainText('大文件下载最多 1 GiB', { timeout: 10000 });
     app.files.set(name, Buffer.alloc(size, 29));
-    const pending = page.waitForEvent('download');
+    // A rejected body can leave a browser download entry that never settles
+    // through Playwright. Check the application result and bridge cleanup.
     await direct(name).press('Enter');
-    const stale = await pending;
     await expect(page.locator('#upload-status')).toContainText('文件已变化');
     const downloads = async () => (await events()).filter(event => event.direction === 'download');
     await expect.poll(downloads).toEqual(expect.arrayContaining([
@@ -176,6 +176,7 @@ test('large-file selection verifies its listed version and logs HTTPS handoff an
     expect(handoff).not.toHaveProperty('outcome');
     expect(handoff).not.toHaveProperty('loadedBytes');
     expect(JSON.stringify(await downloads())).not.toContain(name);
-    await stale.cancel();
+    expect((await downloads()).filter(event => event.type === 'file-handoff')).toHaveLength(1);
+    await expect(page.locator('iframe[title="文件下载"]')).toHaveCount(0);
   } finally { await app.close(); }
 });

@@ -51,7 +51,11 @@ for (const mode of ['closed-stats', 'initial-files', 'promoted-files']) test(`a 
   }, { username: app.config.username, password: app.config.password });
   if (mode === 'promoted-files') {
    await expect.poll(() => page.evaluate(() => !!window.auditService.files), { timeout: 15000 }).toBe(true);
-   await page.evaluate(() => { window.installFaultArmed = true; window.installRecheck = window.auditService.recheck(); });
+   await page.evaluate(() => {
+    // Reach file installation after promotion even when the runner is busy.
+    Object.defineProperty(window.auditService.transport.health, 'rttMs', { value: 1000 });
+    window.installFaultArmed = true; window.installRecheck = window.auditService.recheck();
+   });
   }
   await expect.poll(() => page.evaluate(() => !!window.installFailedPeer && !window.auditService.transport && window.auditService.state.issue === 'connection'), { timeout: 15000 }).toBe(true);
   expect(await page.evaluate(() => ({ ready: window.auditService.ready, files: !!window.auditService.files, running: window.auditService.running,

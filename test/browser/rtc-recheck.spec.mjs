@@ -23,11 +23,28 @@ for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }
       if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
       if (location.pathname !== `/${mode}/index.html`) return;
       window.refreshPeers = [];
+      // Keep the relay viable and the replacement faster than the current
+      // direct path. Only the delivery time of real heartbeat replies changes.
+      const delayMessages = (target, delay, match = () => true) => {
+        const listen = target.addEventListener.bind(target);
+        target.addEventListener = (type, listener, options) => listen(type, type === 'message' ? function(event) {
+          if (match(event)) setTimeout(() => listener.call(this, event), delay);
+          else listener.call(this, event);
+        } : listener, options);
+      };
+      const Socket = window.WebSocket;
+      window.WebSocket = class extends Socket {
+        constructor(...args) {
+          super(...args);
+          if (new URL(this.url).pathname === '/session/connect') delayMessages(this, 700, event => JSON.parse(event.data).type === 'pong');
+        }
+      };
       const Peer = window.RTCPeerConnection;
       window.RTCPeerConnection = class extends Peer {
         constructor(...args) { super(...args); window.refreshPeers.push(this); }
         createDataChannel(label, options) {
           const channel = super.createDataChannel(label, options);
+          if (label === 'codex-health' && this === window.refreshPeers[0]) delayMessages(channel, 300);
           if (streamFailure && this !== window.refreshPeers[0] && label === 'codex-stream') {
             channel.addEventListener('open', () => { window.failedReplacementStream = true; channel.close(); }, { once: true });
           }
