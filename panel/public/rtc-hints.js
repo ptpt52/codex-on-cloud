@@ -11,7 +11,7 @@ export function rtcHints(value) {
   const hints = {};
   for (const [key, label] of [['server', '节点主机'], ['browser', '浏览器端']]) {
     hints[key] = hintIP(value[key] ?? '');
-    if (hints[key] === null) throw Error(`${label} IP 需为有效 IPv4、普通公网 IPv6 或 VPN 地址，不含端口`);
+    if (hints[key] === null) throw Object.assign(Error(`${label} IP 需为有效 IPv4、普通公网 IPv6 或 VPN 地址，不含端口`), { field: key });
   }
   return hints;
 }

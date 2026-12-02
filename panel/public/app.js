@@ -1888,6 +1888,7 @@ window.addEventListener('offline', () => {
   pollTimer = setTimeout(poll, 4000);
 });
 function openConnectionStatus() {
+  $('direct-hints-form').querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
   $('direct-server-ip').value = directHints.value.server;
   $('direct-browser-ip').value = directHints.value.browser;
   $('import-direct-hints').hidden = !directHints.legacy;
@@ -1928,8 +1929,15 @@ function startHintProbe() {
   if (phase === 'workspace') $('desktop-frame').contentWindow.postMessage({ type: 'codex-direct-recheck', frame: String(views.active.epoch), id }, location.origin);
   else void serviceLink.recheck(state => hintProbeReport(id, phase, state));
 }
+$('direct-hints-form').addEventListener('input', event => {
+  if (event.target.hasAttribute('aria-invalid')) {
+    event.target.removeAttribute('aria-invalid');
+    $('direct-hints-status').textContent = '';
+  }
+});
 $('direct-hints-form').addEventListener('submit', event => {
   event.preventDefault();
+  event.currentTarget.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
   try {
     directHints.save({ server: $('direct-server-ip').value, browser: $('direct-browser-ip').value });
     $('direct-server-ip').value = directHints.value.server;
@@ -1939,7 +1947,12 @@ $('direct-hints-form').addEventListener('submit', event => {
     sendDisplayPreferences();
     renderConnection();
     if (event.submitter?.id !== 'save-direct-hints-only') startHintProbe();
-  } catch (error) { $('direct-hints-status').textContent = error.message; }
+  } catch (error) {
+    $('direct-hints-status').textContent = error.message;
+    if (error.field === 'server' || error.field === 'browser') {
+      const field = $(`direct-${error.field}-ip`); field.setAttribute('aria-invalid', 'true'); field.focus();
+    }
+  }
 });
 $('import-direct-hints').addEventListener('click', () => {
   const legacy = directHints.legacy; if (!legacy) return;
