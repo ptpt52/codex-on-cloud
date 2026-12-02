@@ -13,7 +13,7 @@ export { privateIPv4, rtcOffer, rtcIPv6Address, rtcAddress, rtcBindAddresses } f
 export const RTC_TIMEOUT = RTC_CONNECT_TIMEOUT;
 const MAX_MESSAGE = 64 * 1024, HIGH_WATER = 256 * 1024;
 
-export function createRTCBridge({ address, ipv6Address, iceServers = [], remoteHints = [], stunUrl = '', relay, turnCa, vncSocket, valid, closed, performControl, connectTerminal, connectStream, serviceOnly = false, connectFiles }) {
+export function createRTCBridge({ address, ipv6Address, alternateAddress, iceServers = [], remoteHints = [], stunUrl = '', relay, turnCa, vncSocket, valid, closed, performControl, connectTerminal, connectStream, serviceOnly = false, connectFiles }) {
   const allowed = (host, port) => peerAddress(host, !!ipv6Address, remoteHints) || relayAddress(host, port, relay);
   const { stun, ...ice } = rtcIceConfiguration(stunUrl, iceServers);
   const pc = new RTCPeerConnection({
@@ -58,7 +58,7 @@ export function createRTCBridge({ address, ipv6Address, iceServers = [], remoteH
       try {
         await pc.setRemoteDescription(offer);
         guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy(); });
-        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun });
+        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun, alternateAddress });
         if (ended || !valid()) throw new Error('连接控制权已变化');
         await pc.setLocalDescription(await pc.createAnswer());
         if (ended || !valid()) throw new Error('连接控制权已变化');

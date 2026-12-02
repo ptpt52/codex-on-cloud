@@ -19,7 +19,7 @@ export function forwardNegotiationFailure(pc) {
 
 // Managed rules share one helper peer; one-time mappings retain their own peer.
 // Unhealthy peers stop receiving new streams; existing streams never migrate.
-export function createForwardPeer({ address, ipv6Address, remoteHints = [], stunUrl = '', id, valid, authenticate, connect, status, closed, reverse = false, shared = false, prefer = () => true, maxWindow = 8, flowBudget = createFlowBudget() }) {
+export function createForwardPeer({ address, ipv6Address, alternateAddress, remoteHints = [], stunUrl = '', id, valid, authenticate, connect, status, closed, reverse = false, shared = false, prefer = () => true, maxWindow = 8, flowBudget = createFlowBudget() }) {
   const healthPolicy = createHeartbeatPolicy(); let progressAt = -Infinity;
   if (!validTransferWindow(maxWindow)) throw Error('Invalid maximum forward window');
   const allowed = host => peerAddress(host, !!ipv6Address, remoteHints);
@@ -67,7 +67,7 @@ export function createForwardPeer({ address, ipv6Address, remoteHints = [], stun
       try {
         await pc.setRemoteDescription(offer);
         guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy('buffer_limit'); });
-        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun });
+        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun, alternateAddress });
         if (!authorized()) throw new Error('Revoked');
         await pc.setLocalDescription(await pc.createAnswer());
         if (!authorized() || Buffer.byteLength(pc.localDescription.sdp) > 32768) throw new Error('Revoked or oversized');

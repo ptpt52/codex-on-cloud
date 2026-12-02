@@ -56,11 +56,30 @@ test('dual-stack offers reserve both families and deduplicate candidates', () =>
 test('local address hints bind assigned interfaces per negotiation and aliases keep the existing bind', () => {
   const interfaces = { lan: [{ address: '192.168.1.2' }, { address: '2408::2' }], vpn: [{ address: '100.64.0.2' }, { address: 'fd00::2' }] };
   const config = { webrtcAddress: '192.168.1.2', webrtcIPv6: true, webrtcIPv6Address: '2408::2' };
-  assert.deepEqual(rtcBindAddresses(config, ['100.64.0.2', 'fd00::2'], interfaces), { address: '100.64.0.2', ipv6Address: 'fd00::2' });
-  assert.deepEqual(rtcBindAddresses(config, '10.123.254.253', interfaces), { address: '192.168.1.2', ipv6Address: '2408::2' });
-  assert.deepEqual(rtcBindAddresses({ ...config, webrtcIPv6: false }, 'fd00::2', interfaces), { address: '192.168.1.2', ipv6Address: undefined });
+  assert.deepEqual(rtcBindAddresses(config, ['100.64.0.2', 'fd00::2'], { interfaces }), { address: '100.64.0.2', ipv6Address: 'fd00::2' });
+  assert.deepEqual(rtcBindAddresses(config, '10.123.254.253', { interfaces }), { address: '192.168.1.2', ipv6Address: '2408::2' });
+  assert.deepEqual(rtcBindAddresses({ ...config, webrtcIPv6: false }, 'fd00::2', { interfaces }), { address: '192.168.1.2', ipv6Address: undefined });
   assert.equal(rtcIPv6Address('fd00::2', '192.168.1.2', interfaces), 'fd00::2');
   assert.equal(rtcRouteLabel({ family: 'IPv4', local: { address: '100.64.0.2', type: 'host' }, remote: { address: '100.64.0.3', type: 'host' } }), 'WebRTC 加密直连（VPN）');
+});
+
+test('automatic binding adds one assigned IPv4 from the most specific peer subnet with route-order fallback', () => {
+  const interfaces = {
+    default: [{ address: '192.168.15.224', cidr: '192.168.15.224/24' }, { address: '2408::2' }],
+    wired: [{ address: '192.168.16.224', cidr: '192.168.16.224/24' }],
+    wifi: [{ address: '192.168.16.240', cidr: '192.168.16.240/25' }],
+    vpn: [{ address: '100.64.0.2', cidr: '100.64.0.2/10' }],
+    lo: [{ address: '127.0.0.1', internal: true }],
+  };
+  const routes = ['default 00000000 0100000A 0003 0 0 100 00000000', 'wired 00000000 0100000A 0003 0 0 200 00000000'];
+  const config = { webrtcAddressAuto: true, webrtcIPv6: true, webrtcIPv6AddressAuto: true };
+  const primary = { address: '192.168.15.224', ipv6Address: '2408::2' };
+  const select = (...candidates) => rtcBindAddresses(config, [], { interfaces, routes, offer: rtcOffer(offer(candidates)) });
+  assert.deepEqual(select(candidate('192.168.16.201')), { ...primary, alternateAddress: '192.168.16.240' });
+  assert.deepEqual(select(candidate('192.168.16.201', 'srflx'), candidate('browser.local')), { ...primary, alternateAddress: '192.168.16.224' });
+  assert.deepEqual(rtcBindAddresses(config, ['100.64.0.2'], { interfaces, routes }), { ...primary, address: '100.64.0.2' });
+  assert.deepEqual(rtcBindAddresses({ ...config, webrtcAddressAuto: false, webrtcAddress: primary.address }, [], { interfaces, routes }), primary);
+  assert.deepEqual(rtcBindAddresses(config, [], { interfaces: { default: interfaces.default, vpn: interfaces.vpn, lo: interfaces.lo }, routes }), primary);
 });
 
 test('STUN configuration permits one bounded UDP URL and rejects relays, credentials and URL injection', () => {

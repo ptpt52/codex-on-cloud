@@ -53,7 +53,7 @@ export function createForwardPool({ config, scope, valid, configuration, connect
       peerAt = performance.now();
       await peer?.destroy();
       if (!live() || ws !== link) return;
-      const { address, ipv6Address } = rtcBindAddresses(config, hints.server);
+      const binds = rtcBindAddresses(config, hints.server, { offer });
       peerId = value.id;
       let candidate;
       const directQuality = createPathQuality(); let preferred = 'direct', wins = 0, changedAt = -Infinity;
@@ -71,7 +71,7 @@ export function createForwardPool({ config, scope, valid, configuration, connect
         if (wins >= 2 && performance.now() - changedAt >= ROUTE_COOLDOWN) { preferred = candidatePath; changedAt = performance.now(); wins = 0; }
         return preferred === 'direct';
       };
-      candidate = createPeer({ address, ipv6Address, remoteHints: hints.browser, stunUrl: config.webrtcStunUrl, id: value.id, shared: true,
+      candidate = createPeer({ ...binds, remoteHints: hints.browser, stunUrl: config.webrtcStunUrl, id: value.id, shared: true,
         prefer,
         valid: () => live() && peer === candidate,
         authenticate: value => live() && typeof value === 'string' && value.length === 43 && equal(value, token),
@@ -79,7 +79,7 @@ export function createForwardPool({ config, scope, valid, configuration, connect
         status: state => { if (peer === candidate && live()) report(state); },
         closed: () => { if (peer === candidate) peer = undefined; } });
       peer = candidate; report(peer.state);
-      const sdp = withHintCandidates({ type: 'answer', sdp: await candidate.answer(offer) }, hints.server, { ipv6: !!ipv6Address }).sdp;
+      const sdp = withHintCandidates({ type: 'answer', sdp: await candidate.answer(offer) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
       if (live() && ws === link && peer === candidate) send({ type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp });
     } catch { rejected('rtc_negotiation_failed'); }
     finally { release(); }

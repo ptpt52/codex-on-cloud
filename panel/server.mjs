@@ -628,8 +628,8 @@ export async function createPanel(config) {
         if (terminalMode) state.inputIdle = () => terminalSession?.idle === true;
         const valid = () => !closing && !maintenancePending && owner === expected && !!auth.get(token) && sockets.get(bridge) === state &&
           (!resumable || streamStates.get(body.streamId)?.stream === stream && (!!streamEntry || JSON.stringify(streamStates.get(body.streamId).target) === JSON.stringify(target)));
-        const { address, ipv6Address } = rtcBindAddresses(config, hints.server);
-        bridge = createRTCBridge({ address, ipv6Address, remoteHints: [hints.browser], iceServers, stunUrl: config.webrtcStunUrl, relay, turnCa: config.selfhostCaBundle, vncSocket: config.vncSocket, valid,
+        const binds = rtcBindAddresses(config, hints.server, { offer });
+        bridge = createRTCBridge({ ...binds, remoteHints: [hints.browser], iceServers, stunUrl: config.webrtcStunUrl, relay, turnCa: config.selfhostCaBundle, vncSocket: config.vncSocket, valid,
           ...(resumable ? { connectStream: (channel, authorized, fail) => {
             streamEntry = streamRTC(channel, stream, authorized, fail); return streamEntry;
           } } : terminalMode ? { connectTerminal: (channel, authorized, fail) => {
@@ -674,7 +674,7 @@ export async function createPanel(config) {
         state.socket = bridge;
         sockets.set(bridge, state);
         res.once('close', () => { if (!res.writableFinished) void bridge.destroy(); });
-        const answer = withHintCandidates(await bridge.answer(offer), hints.server, { ipv6: !!ipv6Address });
+        const answer = withHintCandidates(await bridge.answer(offer), hints.server, { ipv6: !!binds.ipv6Address });
         requireOwner(req);
         if (!valid()) throw new HttpError(409, '页面控制权已变化');
         return reply(res, 200, answer);

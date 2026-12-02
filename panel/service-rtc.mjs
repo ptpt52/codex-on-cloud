@@ -88,8 +88,8 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
     if (entry.candidate) candidateTimer = setTimeout(() => { void entry.close(); }, 26000).unref();
     signal.addEventListener('abort', () => { void entry.close(); }, { once: true });
     try {
-      const { address, ipv6Address } = rtcBindAddresses(config, hints.server);
-      entry.peer = createRTCBridge({ address, ipv6Address, remoteHints: [hints.browser], iceServers: ice?.iceServers || [], stunUrl: config.webrtcStunUrl, relay: ice?.relay, turnCa: config.selfhostCaBundle, serviceOnly: true, valid, closed: () => { void entry.close(); },
+      const binds = rtcBindAddresses(config, hints.server, { offer });
+      entry.peer = createRTCBridge({ ...binds, remoteHints: [hints.browser], iceServers: ice?.iceServers || [], stunUrl: config.webrtcStunUrl, relay: ice?.relay, turnCa: config.selfhostCaBundle, serviceOnly: true, valid, closed: () => { void entry.close(); },
         ...(connectFiles ? { connectFiles: (channel, live, fail) => { if (entry.candidate) { void entry.close(); return; } return connectFiles(channel, live, headers, controller.signal, fail); } } : {}),
         performControl: async (action, value, live) => {
           if (!valid() || !live()) throw error(401, '登录或服务连接已失效');
@@ -106,7 +106,7 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
           if (!valid() || !live()) throw error(401, '登录或服务连接已失效');
           return result;
         } });
-      const answer = withHintCandidates(await entry.peer.answer(offer), hints.server, { ipv6: !!ipv6Address });
+      const answer = withHintCandidates(await entry.peer.answer(offer), hints.server, { ipv6: !!binds.ipv6Address });
       if (!valid()) throw error(401, '登录或协商已失效');
       entry.answeredAt = performance.now();
       return answer;

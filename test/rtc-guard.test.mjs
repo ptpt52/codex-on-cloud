@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { Message, methods, classes } from 'werift';
+import { once } from 'node:events';
+import dgram from 'node:dgram';
+import { Message, methods, classes, RTCPeerConnection } from 'werift';
 import { guardIceAgent } from '../panel/rtc-guard.mjs';
 import { globalIPv6, peerAddress } from '../panel/rtc-network.mjs';
+import { createRTCBridge } from '../panel/rtc.mjs';
+import { controlDecoder, sendControl } from '../panel/public/control.js';
 
 function agent(allowed = globalIPv6) {
   const accepted = [], protocol = { transport: { onData: (bytes, address) => accepted.push({ bytes, address }) } };
@@ -39,6 +43,47 @@ test('public IPv4 hole punching still requires authenticated ICE before learning
   a.receive(Buffer.from([22, 0, 0]), '11.0.0.2'); assert.equal(a.accepted.length, 0);
   a.receive(binding(), '11.0.0.2'); a.receive(Buffer.from([22, 0, 0]), '11.0.0.2'); assert.equal(a.accepted.length, 2);
   a.revoke(); a.receive(binding(), '11.0.0.2'); assert.equal(a.accepted.length, 2);
+});
+
+test('a real secondary IPv4 socket accepts authenticated ICE and carries the service data channel', { timeout: 10000 }, async t => {
+  const address = '127.0.0.1', alternateAddress = '127.0.0.2';
+  const peer = new RTCPeerConnection({ iceServers: [], iceUseIpv4: true, iceUseIpv6: false, iceUseTcp: false,
+    iceInterfaceAddresses: { udp4: address }, iceFilterCandidatePair: pair => pair.remoteCandidate.host === alternateAddress,
+    iceFilterStunResponse: (_message, [host]) => host === alternateAddress });
+  const channel = peer.createDataChannel('codex-service', { ordered: true, protocol: 'service-v1' });
+  for (const transport of peer.iceTransports) guardIceAgent(transport.connection, { valid: () => true, allowed: host => host === alternateAddress });
+  const bridge = createRTCBridge({ address, alternateAddress, serviceOnly: true, valid: () => true, closed() {},
+    performControl: async action => ({ action }) });
+  const probe = dgram.createSocket('udp4');
+  t.after(async () => { probe.close(); await peer.close(); await bridge.destroy(); });
+  await peer.setLocalDescription(await peer.createOffer());
+  const answer = await bridge.answer(peer.localDescription);
+  const candidates = answer.sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:')).map(line => line.split(' '));
+  assert.deepEqual(candidates.map(line => line[4]).sort(), [address, alternateAddress]);
+  const port = Number(candidates.find(line => line[4] === alternateAddress)[5]);
+  assert.ok(port >= 40112 && port <= 40143);
+  const ufrag = sdp => /^a=ice-ufrag:(.+)$/m.exec(sdp)[1].trim();
+  const unexpected = once(probe, 'message', { signal: AbortSignal.timeout(120) });
+  probe.send(binding(`${ufrag(answer.sdp)}:${ufrag(peer.localDescription.sdp)}`, 'incorrect-key'), port, alternateAddress);
+  await assert.rejects(unexpected, { name: 'AbortError' });
+
+  const opened = channel.stateChange.watch(state => state === 'open', 5000);
+  await peer.setRemoteDescription(answer);
+  await opened;
+  assert.equal(peer.iceTransports[0].connection.nominated.remoteCandidate.host, alternateAddress);
+  const response = new Promise((resolve, reject) => {
+    const decoder = controlDecoder(resolve, () => reject(Error('Invalid control reply')));
+    channel.onMessage.subscribe(bytes => decoder.push(bytes));
+  });
+  sendControl(channel, { id: 1, action: 'ping', body: {} });
+  assert.deepEqual(await response, { id: 1, ok: true, value: { action: 'ping' } });
+
+  await bridge.destroy();
+  const releasedPort = dgram.createSocket('udp4');
+  try {
+    releasedPort.bind(port, alternateAddress);
+    await once(releasedPort, 'listening');
+  } finally { releasedPort.close(); }
 });
 
 test('public ICE peer learning, early checks, packet sizes and per-second requests remain bounded', () => {

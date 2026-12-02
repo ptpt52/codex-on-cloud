@@ -1,9 +1,9 @@
-import { isStunMessage, parseMessage, classes, methods } from 'werift';
+import { Candidate, StunProtocol, candidateFoundation, candidateLocalPreference, candidatePriority, isStunMessage, parseMessage, classes, methods } from 'werift';
 const canonical = host => host.includes(':') ? new URL(`http://[${host}]/`).hostname : host;
 
 // Guard the pinned ICE agent before it processes role changes or learns peers.
 // No unauthenticated request can create an early-check queue or an echo service.
-export function guardIceAgent(connection, { valid, allowed, stun = false }) {
+export function guardIceAgent(connection, { valid, allowed, stun = false, alternateAddress }) {
   const guarded = new WeakSet(), peers = new Set();
   let windowStart = performance.now(), requests = 0;
   // werift 0.26 otherwise falls back to Google STUN even with iceServers: [].
@@ -49,4 +49,38 @@ export function guardIceAgent(connection, { valid, allowed, stun = false }) {
   };
   connection.onIceCandidate.subscribe(install);
   install();
+  if (alternateAddress) addAlternateHost(connection, alternateAddress, install);
+}
+
+// The pinned werift gatherer binds one socket per family. Register the second
+// IPv4 socket in the same generation and let its normal ICE checklist race it.
+// STUN/TURN discovery stays with werift's original gatherer.
+function addAlternateHost(connection, address, install) {
+  const gather = connection.getCandidatePromises.bind(connection);
+  connection.getCandidatePromises = (addresses, timeout, generation) => {
+    const pending = gather(addresses, timeout, generation);
+    if (!connection.protocols.some(protocol => protocol.localIp === address)) pending.push(bind(generation));
+    return pending;
+  };
+  async function bind(generation) {
+    const protocol = new StunProtocol();
+    try { await protocol.connectionMade(true, connection.options.portRange, { udp4: address }); }
+    catch { return; }
+    try {
+      if (!connection.isGathering(generation)) return;
+      const [host, port] = protocol.getExtraInfo();
+      const localPreference = candidateLocalPreference({ candidateType: 'host', transport: 'udp' }) - 1;
+      protocol.localIp = host;
+      protocol.localCandidate = new Candidate(candidateFoundation('host', 'udp', host), 1, 'udp',
+        candidatePriority('host', { transport: 'udp', localPreference }), host, port, 'host',
+        undefined, undefined, undefined, generation, connection.localUsername);
+      connection.ensureProtocol(protocol);
+      connection.protocols.push(protocol);
+      install();
+      connection.pairLocalProtocol(protocol);
+      connection.appendLocalCandidate(protocol.localCandidate);
+    } finally {
+      if (!connection.protocols.includes(protocol)) await protocol.close();
+    }
+  }
 }

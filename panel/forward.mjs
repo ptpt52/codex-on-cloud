@@ -257,17 +257,17 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
     try {
       await item.peer?.destroy();
       if (!current()) return;
-      const { address, ipv6Address } = rtcBindAddresses(config, hints.server);
+      const binds = rtcBindAddresses(config, hints.server, { offer });
       let peer;
       item.peerId = value.id;
       const live = () => authorized(item) && item.peer === peer && (item.keepStreams || current());
-      peer = trackedPeer({ address, ipv6Address, remoteHints: [hints.browser], stunUrl: config.webrtcStunUrl, id: value.id, valid: live,
+      peer = trackedPeer({ ...binds, remoteHints: [hints.browser], stunUrl: config.webrtcStunUrl, id: value.id, valid: live,
         authenticate: token => active(item) && live() && typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token) && equal(digest(token), item.streamHash),
         status: state => { if (live()) report(item, state); }, closed: () => { if (item.peer === peer) item.peer = null; },
         reverse: item.direction === 'reverse',
         connect: (socket, id) => { if (!active(item) || !live()) return socket.terminate(); if (item.direction === 'reverse') return reverse.transfer(item, socket, id); const reason = reserve(item); if (reason) { item.errorCode = reason; socket.close(4000, reason); } else transfer(item, socket); } });
       item.peer = peer; report(item, peer.state);
-      const sdp = withHintCandidates({ type: 'answer', sdp: await peer.answer(offer) }, hints.server, { ipv6: !!ipv6Address }).sdp;
+      const sdp = withHintCandidates({ type: 'answer', sdp: await peer.answer(offer) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
       if (current() && item.peer === peer) send(item, { type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp });
     } catch { rejected('rtc_negotiation_failed'); }
     finally { negotiating = false; }

@@ -26,6 +26,7 @@ export function globalIPv6(address) {
   return typeof address === 'string' && !address.includes('%') && net.isIP(address) === 6 && global.check(address, 'ipv6') && !special.check(address, 'ipv6');
 }
 export function peerAddress(address, ipv6, hints = []) { return privateIPv4(address) || globalIPv4(address) || (ipv6 && globalIPv6(address)) || hintedAddress(address, hints, ipv6); }
+const usableIPv4 = row => !row.internal && !row.address.startsWith('127.') && (privateIPv4(row.address) || globalIPv4(row.address));
 
 // Explicit servers only: an empty list must never enable the library's default.
 export function rtcIceConfiguration(stun = '', servers = []) {
@@ -51,7 +52,7 @@ export function rtcAddress(explicit, interfaces = networkInterfaces(), routes = 
     if (!(privateIPv4(explicit) || globalIPv4(explicit) || sharedIPv4(explicit)) || !addresses.includes(explicit)) throw new Error('WEBRTC_LAN_ADDRESS 必须是本机已分配的私有、公网或运营商共享 IPv4 地址');
     return explicit;
   }
-  const usable = rows => rows.find(row => !row.internal && (privateIPv4(row.address) || globalIPv4(row.address)) && !row.address.startsWith('127.'))?.address;
+  const usable = rows => rows.find(usableIPv4)?.address;
   const defaults = routes.map(line => line.trim().split(/\s+/)).filter(row => row.length >= 8 && row[1] === '00000000' && row[7] === '00000000' &&
     /^[0-9a-f]+$/i.test(row[3]) && (parseInt(row[3], 16) & 1) && !(parseInt(row[3], 16) & 0x200) && /^\d+$/.test(row[6]));
   defaults.sort((a, b) => Number(a[6]) - Number(b[6]));
@@ -71,15 +72,44 @@ export function rtcIPv6Address(explicit, ipv4, interfaces = networkInterfaces())
   return addresses[0];
 }
 
-// At most one socket per family. A local hint selects an assigned interface
-// only for this negotiation; aliases remain extra destinations on real ports.
-export function rtcBindAddresses(config, hints = [], interfaces = networkInterfaces()) {
+function alternateIPv4(primary, offer, interfaces, routes) {
+  const alternatives = Object.fromEntries(Object.entries(interfaces)
+    .filter(([, rows]) => !rows.some(row => row.address === primary))
+    .map(([name, rows]) => [name, rows.filter(usableIPv4)])
+    .filter(([, rows]) => rows.length));
+  if (!Object.keys(alternatives).length) return undefined;
+
+  // Only the filtered ICE offer is used here. Matching an on-link subnet can
+  // prefer a second LAN without a default route over an unrelated interface.
+  const peers = (offer?.sdp || '').split(/\r?\n/).flatMap(line => {
+    if (!line.startsWith('a=candidate:')) return [];
+    const [, , , , host, , , kind] = line.split(/ +/);
+    return kind === 'host' && net.isIPv4(host) ? [host] : [];
+  });
+  let matching, prefix = 0;
+  for (const rows of Object.values(alternatives)) for (const { address, cidr } of rows) {
+    const bits = Number(cidr?.split('/')[1]);
+    if (!(bits > prefix && bits <= 32 && Number.isInteger(bits))) continue;
+    const subnet = new net.BlockList();
+    subnet.addSubnet(address, bits);
+    if (peers.some(host => subnet.check(host))) { matching = address; prefix = bits; }
+  }
+  return matching || rtcAddress(undefined, alternatives, routes);
+}
+
+// Keep the primary default-route bind for discovery and add at most one
+// second IPv4 host endpoint. Assigned hints and explicit binds pin the family.
+export function rtcBindAddresses(config, hints = [], { offer, interfaces = networkInterfaces(), routes } = {}) {
   const requested = (Array.isArray(hints) ? hints : [hints]).slice(0, 4).map(hintIP).filter(Boolean);
   const local = new Set(Object.values(interfaces).flatMap(rows => rows.map(row => hintIP(row.address)).filter(Boolean)));
-  const address = requested.find(ip => !ip.includes(':') && local.has(ip)) || (config.webrtcAddressAuto ? rtcAddress(undefined, interfaces) : config.webrtcAddress) || '127.0.0.1';
+  const requestedIPv4 = requested.find(ip => !ip.includes(':') && local.has(ip));
+  const auto = config.webrtcAddressAuto && !requestedIPv4;
+  const interfaceRoutes = auto ? routes ?? defaultRoutes() : undefined;
+  const address = requestedIPv4 || (auto ? rtcAddress(undefined, interfaces, interfaceRoutes) : config.webrtcAddress) || '127.0.0.1';
   const ipv6Address = config.webrtcIPv6 ? requested.find(ip => ip.includes(':') && local.has(ip)) ||
     (config.webrtcIPv6AddressAuto ? rtcIPv6Address(undefined, address, interfaces) : config.webrtcIPv6Address) : undefined;
-  return { address, ipv6Address };
+  const alternateAddress = auto && alternateIPv4(address, offer, interfaces, interfaceRoutes);
+  return { address, ipv6Address, ...(alternateAddress ? { alternateAddress } : {}) };
 }
 
 export function stunURL(value = 'stun:stun.cloudflare.com:3478') {
