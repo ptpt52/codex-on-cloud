@@ -7,6 +7,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { readPreferences, writePreferences, preferenceRevision } from '../native/preferences.mjs';
 import { createDesktopControls, desktopEnvironment } from '../native/desktop-controls.mjs';
+import { attachTerminalWindow } from '../native/terminal-window-client.mjs';
 import { fixture } from './fixture.mjs';
 
 const defaults = { width: 1600, height: 1600, fontSize: 15 };
@@ -142,6 +143,18 @@ test('apply guards the observed session, serializes jobs and keeps shell text fi
   await assert.rejects(controls.apply(body), { status: 409 });
   await controls.get(); await controls.get();
   assert.equal(calls.filter(call => call.executable === 'systemctl' || call.args.includes('respawn-pane')).length, 2);
+});
+
+test('the manager retries a rejected window attachment once and leaves unknown outcomes alone', async () => {
+  for (const [status, outcome, expectedCalls] of [[409, 'rejected', 2], [409, 'unknown', 1], [503, 'unknown', 1]]) {
+    let calls = 0;
+    const actions = async (path, body) => {
+      assert.equal(path, '/terminal'); assert.deepEqual(body, { id: 'aux2' });
+      calls++; throw Object.assign(new Error('fixture attach error'), { status, outcome });
+    };
+    await assert.rejects(attachTerminalWindow(actions, 'aux2'), { status, outcome });
+    assert.equal(calls, expectedCalls);
+  }
 });
 
 test('unsupported foreground tasks and multiple panes cannot trigger restart; failed jobs are not replayed', async t => {

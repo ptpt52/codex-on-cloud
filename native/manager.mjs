@@ -5,6 +5,7 @@ import { settings } from './config.mjs';
 import { createDesktopControls } from './desktop-controls.mjs';
 import { createManagerServer } from './manager-server.mjs';
 import { desktopActionClient } from './desktop-actions.mjs';
+import { attachTerminalWindow } from './terminal-window-client.mjs';
 import { createTerminalControls } from './terminal-controls.mjs';
 import { hostHealth } from './host-health.mjs';
 
@@ -29,7 +30,10 @@ try {
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const secret = (await readFile(join(config.root, 'secrets', 'agent_secret'), 'utf8')).trim();
 if (secret.length < 16 || secret.length > 512) throw new Error('管理接口密钥无效');
-const controls = config.mode === 'terminal' ? createTerminalControls(config) : createDesktopControls(config, { actions: desktopActionClient(config.desktopActionsSocket, secret) });
+const actions = desktopActionClient(config.desktopActionsSocket, secret);
+const controls = config.mode === 'terminal' ? createTerminalControls(config) : createDesktopControls(config, {
+  actions, launch: id => attachTerminalWindow(actions, id),
+});
 await controls.ready;
 const server = createManagerServer(secret, controls, { health: hostHealth(config) });
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.managerSocket, resolve); });

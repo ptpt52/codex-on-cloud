@@ -34,11 +34,11 @@ try {
   for (const part of ['run', 'secrets', 'workspace', 'data/desktop']) await mkdir(join(root, part), { recursive: true });
   for (const part of ['native', 'desktop']) await cp(join(source, part), join(root, part), { recursive: true });
   for (const part of ['package.json', 'package-lock.json']) await cp(join(source, part), join(root, part));
-  // Keep the worker's child alive briefly after its X window closes, as can
-  // happen while a loaded CI host reaps xterm. Only the isolated copy is used.
+  // Make the old child outlive the worker's 2.5-second attach wait, as can
+  // happen on a loaded host. Only the isolated copy is delayed.
   const terminalHelper = join(root, 'desktop/open-codex-terminal');
   await rename(terminalHelper, terminalHelper + '-real');
-  await writeFile(terminalHelper, '#!/usr/bin/env bash\nset -u\n"$(dirname -- "$0")/open-codex-terminal-real" "$@"\nresult=$?\nsleep 0.8\nexit "$result"\n', { mode: 0o700 });
+  await writeFile(terminalHelper, '#!/usr/bin/env bash\nset -u\n"$(dirname -- "$0")/open-codex-terminal-real" "$@"\nresult=$?\nsleep 3\nexit "$result"\n', { mode: 0o700 });
   await mkdir(join(root, 'panel/public'), { recursive: true });
   await cp(join(source, 'panel/public/terminal-slots.js'), join(root, 'panel/public/terminal-slots.js'));
   await writeFile(join(root, 'data/desktop/fonts.conf'), '<fontconfig><include>/etc/fonts/fonts.conf</include></fontconfig>');
@@ -83,7 +83,9 @@ try {
   const settings = await managerRequest(clientConfig, '/settings');
   const saved = await managerRequest(clientConfig, '/settings', { ...settings.saved, fontSize: 16, revision: settings.revision });
   await managerRequest(clientConfig, '/terminal', { action: 'font', revision: saved.revision });
-  await eventually(async () => { const value = await managerRequest(clientConfig, '/settings'); if (value.busy) return false; assert.equal(value.job.status, 'complete'); return true; });
+  let fontJob;
+  await eventually(async () => { const value = await managerRequest(clientConfig, '/settings'); fontJob = value.job; return !value.busy; }, 'terminal font replacement');
+  assert.equal(fontJob.status, 'complete', fontJob.message);
   assert.equal(await run('tmux', ['-S', socket, 'list-panes', '-F', '#{pane_pid}']), pane);
   // Replacing a selection has one foreground owner, including repeated text.
   for (const next of [text, '下一份', '最后一份']) { await action('/clipboard', { text: next }); assert.equal(await run('xclip', ['-selection', 'clipboard', '-out']), next); }
