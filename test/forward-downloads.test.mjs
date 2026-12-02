@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, open } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, open } from 'node:fs/promises';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
@@ -30,4 +30,23 @@ test('helper manifest reads remain bounded when the file grows after its initial
   const probe = await open(file), prototype = Object.getPrototypeOf(probe), stat = prototype.stat; await probe.close();
   t.mock.method(prototype, 'stat', async function (...args) { const info = await stat.apply(this, args); info.size = 1; return info; });
   assert.deepEqual(await createForwardDownloads(path).list(), []);
+});
+
+test('a versioned helper generation must declare the entry and match builds across all platforms', async t => {
+  const path = await directory(t), generation = 'a'.repeat(32);
+  const release = join(path, 'releases', generation);
+  await mkdir(release, { recursive: true });
+  await writeFile(join(path, 'current.json'), JSON.stringify({ version: 1, generation }));
+  const manifest = { version: 2, generation, files: Object.entries(FORWARD_FILES).map(([arch, name]) => ({ ...entry, arch, name })) };
+  const downloads = createForwardDownloads(path);
+  const publish = () => writeFile(join(release, 'manifest.json'), JSON.stringify(manifest));
+  await publish();
+  assert.deepEqual(await downloads.list(), []);
+  manifest.server = 'https://example.test';
+  manifest.files[0].build = 'other-build';
+  await publish();
+  assert.deepEqual(await downloads.list(), []);
+  manifest.files[0].build = entry.build;
+  await publish();
+  assert.equal((await downloads.list()).length, 4);
 });
