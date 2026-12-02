@@ -153,6 +153,9 @@ test('fullscreen either works with reachable controls or offers a usable fallbac
       await page.evaluate(() => document.exitFullscreen());
     } else {
       await expect(page.locator('#toast')).toContainText('不支持');
+      await expect(page.locator('#workspace-tools')).toBeVisible();
+      await page.locator('#close-controls-button').click();
+      await expect(page.locator('#workspace-tools')).toBeHidden();
       await frame.locator('#history-tools-toggle').click(); await reachable(page.locator('#history-tools-close'), page.viewportSize());
     }
     expect(app.terminalInputs).toEqual([]); expect(app.managementStats.restarts).toBe(0);
