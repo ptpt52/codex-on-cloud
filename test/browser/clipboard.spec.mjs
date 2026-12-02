@@ -171,3 +171,25 @@ test('a stalled clipboard response times out without retrying or exposing old te
     expect(requests).toBe(1); expect(app.clipboardReads).toHaveLength(0);
   } finally { hold.release(); await app.close(); }
 });
+
+test('pending clipboard permission keeps focus and a late denial respects subsequent navigation', async ({ page }) => {
+  const app = await fixture({ rfb: true }); app.clipboardText.clipboard = '待复制的记录';
+  await page.addInitScript(() => {
+    window.copyCalls = 0;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText() {
+      window.copyCalls++;
+      return new Promise((_, reject) => { window.rejectCopy = () => reject(new Error('denied')); });
+    } } });
+  });
+  try {
+    await login(page, app); await open(page); await page.locator('#read-clipboard').click();
+    const copy = page.locator('#copy-clipboard');
+    await expect(copy).toBeEnabled(); await copy.focus(); await copy.press('Enter');
+    await expect(copy).toBeFocused(); await expect(copy).toHaveText('正在复制…');
+    await copy.press('Enter'); await page.locator('#clipboard-source').focus();
+    await page.evaluate(() => window.rejectCopy());
+    await expect(page.locator('#clipboard-status')).toContainText('点击“选择文字”');
+    await expect(page.locator('#clipboard-source')).toBeFocused(); await expect(copy).toBeEnabled();
+    expect(await page.evaluate(() => window.copyCalls)).toBe(1);
+  } finally { await app.close(); }
+});

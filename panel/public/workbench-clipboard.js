@@ -25,7 +25,10 @@ export function createWorkbenchClipboard({ $, request, access, open, blocked, te
     $('clipboard-button').setAttribute('aria-pressed', String(receiving));
     $('clipboard-button').disabled = !accessible || terminalOnly();
     $('read-clipboard').disabled = !readable || !receiving;
-    $('copy-clipboard').disabled = !accessible || !receiving || !clipboardText || clipboardCopyBusy;
+    const copy = $('copy-clipboard');
+    copy.disabled = !accessible || !receiving || !clipboardText;
+    copy.setAttribute('aria-disabled', String(copy.disabled || clipboardCopyBusy));
+    copy.textContent = clipboardCopyBusy ? '正在复制…' : '复制到本机';
     $('select-clipboard').disabled = !accessible || !receiving || !$('clipboard-preview').value;
     if (receiving && !$('clipboard-status').textContent) $('clipboard-status').textContent = '只在点击读取时获取；切换方向或关闭面板会清空预览。';
   }
@@ -73,8 +76,8 @@ export function createWorkbenchClipboard({ $, request, access, open, blocked, te
     $('clipboard-status').textContent = '已选中文字，请长按或使用系统的复制操作。';
   });
   listen($('copy-clipboard'), 'click', async () => {
-    if ($('copy-clipboard').disabled) return;
-    const generation = clipboardGeneration;
+    if ($('copy-clipboard').disabled || clipboardCopyBusy) return;
+    const generation = clipboardGeneration, focused = document.activeElement;
     clipboardCopyBusy = true; renderClipboard();
     try {
       if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
@@ -82,8 +85,12 @@ export function createWorkbenchClipboard({ $, request, access, open, blocked, te
       if (generation === clipboardGeneration && open() && access()) $('clipboard-status').textContent = '已复制到本机剪贴板。';
     } catch {
       if (generation === clipboardGeneration && open() && access()) {
-        selectClipboardText();
-        $('clipboard-status').textContent = '浏览器未允许自动复制，文字已选中，请长按或使用系统的复制操作。';
+        if (document.activeElement === focused) {
+          selectClipboardText();
+          $('clipboard-status').textContent = '浏览器未允许自动复制，文字已选中，请长按或使用系统的复制操作。';
+        } else {
+          $('clipboard-status').textContent = '浏览器未允许自动复制，可点击“选择文字”手动复制。';
+        }
       }
     } finally { if (generation === clipboardGeneration) { clipboardCopyBusy = false; renderClipboard(); } }
   });
