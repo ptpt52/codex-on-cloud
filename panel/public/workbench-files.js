@@ -20,6 +20,24 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     const url = URL.createObjectURL(blob), timer = setTimeout(() => { URL.revokeObjectURL(url); fileURLs.delete(url); }, 30000); fileURLs.set(url, timer);
     const link = document.createElement('a'); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
   }
+  function filterFiles() {
+    const query = $('file-filter-query').value.toLowerCase(), rows = $('file-list').querySelectorAll('.file-row');
+    let matches = 0;
+    for (const row of rows) {
+      row.hidden = !row.dataset.searchName.includes(query);
+      if (!row.hidden) matches++;
+    }
+    $('file-filter').hidden = !rows.length && !query;
+    $('file-filter-clear').hidden = !query;
+    $('file-filter-result').textContent = !query ? '' : matches ? `匹配 ${matches} / ${rows.length} 个文件` : '没有匹配的文件，可清除筛选查看全部。';
+  }
+  const queryField = $('file-filter-query');
+  listen(queryField, 'input', filterFiles);
+  function clearFilter() { queryField.value = ''; filterFiles(); }
+  listen($('file-filter-clear'), 'click', () => { queryField.focus(); clearFilter(); });
+  listen(queryField, 'keydown', event => {
+    if (event.key === 'Escape' && queryField.value && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); clearFilter(); }
+  });
   function renderFiles(files) {
     $('file-list').replaceChildren();
     if (!files.length) {
@@ -27,6 +45,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     }
     for (const file of files) {
       const row = document.createElement('div'); row.className = 'file-row';
+      row.dataset.searchName = file.name.toLowerCase();
       const available = validTransferName(file.name); row.dataset.unavailable = String(!available);
       const detail = document.createElement('span'); detail.textContent = file.name;
       const info = document.createElement('small'); info.textContent = sizeLabel(file.size) + (available ? '' : ' · 文件名无法在网页使用，请在节点主机改名'); detail.append(info);
@@ -63,7 +82,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       }
       actions.append(copy, insert, remove); row.append(detail, actions); $('file-list').append(row);
     }
-    renderFileControls();
+    filterFiles(); renderFileControls();
   }
   function renderFileControls() {
     if (disposed) return;
@@ -129,6 +148,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   const loadFiles = signal => fileListReader.read(signal);
   listen($('files-button'), 'click', () => void action($('files-button'), async () => { startService(); $('files-dialog').showModal(); await loadFiles(); }));
   listen($('close-files'), 'click', () => $('files-dialog').close());
+  listen($('files-dialog'), 'close', clearFilter);
   listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); filePathGeneration++; filePathCopyBusy = false; fileListReader.cancel(); $('file-path-preview').value = ''; $('file-path-fallback').hidden = true; $('upload-zone').classList.remove('drag-over'); });
   listen($('upload-zone'), 'click', () => { if (!$('upload-zone').disabled) $('upload-input').click(); });
   const refresh = $('refresh-files');
@@ -335,6 +355,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       deleteSupported = false;
       $('upload-status').textContent = '';
       $('file-list').replaceChildren();
+      clearFilter();
     }
     $('upload-zone').classList.remove('drag-over'); renderFileControls();
   }

@@ -223,3 +223,22 @@ test('temporary file sharing hides deletion controls', async ({ page }) => {
     expect(app.received.filter(req => req.method === 'DELETE')).toHaveLength(0);
   } finally { await app.close(); }
 });
+
+test('file name filters stay local, survive refresh and clear before Escape closes the dialog', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    app.files.set('调试-SSH.txt', Buffer.from('a')); app.files.set('周报.txt', Buffer.from('b'));
+    await login(page, app); let reads = 0;
+    page.on('request', req => { if (new URL(req.url()).pathname === '/api/files' && req.method() === 'GET') reads++; });
+    await page.locator('#files-button').click();
+    const query = page.getByRole('searchbox', { name: '按文件名筛选' });
+    await query.fill('ssh'); await expect(page.locator('.file-row:visible')).toHaveCount(1);
+    await expect(page.locator('#file-filter-result')).toHaveText('匹配 1 / 2 个文件'); expect(reads).toBe(1);
+    app.files.set('SSH-2.txt', Buffer.from('c')); await page.locator('#refresh-files').click();
+    await expect(page.locator('.file-row:visible')).toHaveCount(2); await query.fill('无此文件');
+    await expect(page.locator('#file-filter-result')).toContainText('没有匹配');
+    await query.press('Escape'); await expect(query).toBeFocused(); await expect(query).toHaveValue('');
+    await expect(page.locator('.file-row:visible')).toHaveCount(3);
+    await query.press('Escape'); await expect(page.locator('#files-dialog')).toBeHidden(); expect(reads).toBe(2);
+  } finally { await app.close(); }
+});

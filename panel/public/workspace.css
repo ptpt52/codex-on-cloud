@@ -472,6 +472,10 @@
 .transfer-dialog #close-files { flex: none; min-width: 44px; min-height: 44px; }
 .transfer-dialog :is(#refresh-files, [data-file-copy])[aria-disabled="true"] { opacity: .6; cursor: default; }
 .transfer-dialog #transfer-path { overflow-wrap: anywhere; }
+.file-filter { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; column-gap: 4px; }
+.file-filter label, .file-filter [role="status"] { grid-column: 1 / -1; font-size: 12px; }
+.file-filter input { width: 100%; min-height: 44px; padding-inline: 10px; }
+.file-filter button { min-height: 44px; }
 .transfer-dialog #open-transfer-directory { min-height: 44px; margin-top: 12px; font-size: 12px; }
 .transfer-dialog .upload-zone { width: 100%; min-height: 100px; margin: 16px 0; transition: background .15s, border-color .15s; }
 .transfer-dialog .upload-zone.drag-over { background: var(--accent-soft); border: 2px solid var(--accent); }

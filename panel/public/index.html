@@ -448,6 +448,12 @@
     <div id="file-path-fallback" class="file-path-fallback" hidden><label for="file-path-preview">服务器完整路径</label><input id="file-path-preview" readonly autocomplete="off"><p class="muted">浏览器未允许自动复制，可选中上方路径手动复制。</p></div>
     <p id="upload-status" class="muted" role="status"></p>
     <section id="file-progress" class="file-progress" aria-label="当前文件传输" hidden><div class="file-progress-heading"><strong id="file-progress-title"></strong><button id="cancel-file-transfer" class="secondary" type="button">取消传输</button></div><progress id="file-progress-meter" max="100" aria-label="文件传输进度"></progress><p id="file-progress-detail" class="muted"></p></section>
+    <div id="file-filter" class="file-filter" hidden>
+      <label for="file-filter-query">按文件名筛选</label>
+      <input id="file-filter-query" type="search" maxlength="255" autocomplete="off" aria-controls="file-list">
+      <button id="file-filter-clear" class="quiet" type="button" hidden>清除筛选</button>
+      <span id="file-filter-result" class="muted" role="status"></span>
+    </div>
     <p id="file-list-status" class="muted" role="status"></p><div id="file-list" class="file-list"></div>
     <button id="refresh-files" class="secondary">刷新文件列表</button>
   </dialog>
