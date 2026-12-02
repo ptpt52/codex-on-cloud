@@ -282,6 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                         if not stat.S_ISREG(info.st_mode) or file_version(info) != expected[1:-1]:
                             raise AgentError(412, '文件已变化，未删除；请刷新后重新选择')
                         os.unlink(name, dir_fd=directory)
+                        os.fsync(directory)
                     finally:
                         fcntl.flock(directory, fcntl.LOCK_UN)
                         desktop.upload_lock.release()
@@ -348,7 +349,6 @@ class Handler(BaseHTTPRequestHandler):
                         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise AgentError(409, '正在上传其他文件，请稍后重试', 'file_busy')
-                    temp = '.upload-' + os.urandom(12).hex()
                     def check_target():
                         try:
                             info = os.stat(name, dir_fd=directory, follow_symlinks=False)
@@ -379,7 +379,9 @@ class Handler(BaseHTTPRequestHandler):
                     check_quota()
                     if shutil.disk_usage(desktop.transfer_dir).free < length + 64 * 1024 * 1024:
                         raise AgentError(507, '文件中转目录的剩余空间不足')
-                    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+                    staged = '.upload-' + os.urandom(12).hex()
+                    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+                    temp = staged
                     with os.fdopen(fd, 'wb') as target:
                         remaining = length
                         while remaining:
@@ -410,6 +412,11 @@ class Handler(BaseHTTPRequestHandler):
                                     raise AgentError(409, '已有同名文件，未覆盖；请选择替换或自动改名', 'file_exists')
                         else:
                             raise AgentError(409, '自动改名已尝试100个名称，请修改文件名后重试')
+                    if mode != 'replace':
+                        os.unlink(temp, dir_fd=directory)
+                    temp = None
+                    # Persist the new directory entry before acknowledging it.
+                    os.fsync(directory)
                 finally:
                     try:
                         if temp is not None:

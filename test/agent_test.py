@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,27 @@ class AgentTests(unittest.TestCase):
 
     def test_requires_internal_secret(self):
         self.assertEqual(self.request('GET', '/files', auth=False)[0], 401)
+
+    def test_unconfirmed_directory_changes_return_io_failure(self):
+        sync = os.fsync
+
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError('directory sync failed')
+            return sync(fd)
+
+        target = self.desktop.transfer_dir / 'durable.bin'
+        with patch.object(agent.os, 'fsync', fail_directory):
+            status, body = self.request('PUT', '/files/durable.bin', b'new contents')
+            self.assertEqual(status, 503)
+            self.assertNotIn('outcome', json.loads(body))
+            self.assertEqual(target.read_bytes(), b'new contents')
+            self.assertEqual(list(self.desktop.transfer_dir.iterdir()), [target])
+            version = self.version('durable.bin')
+            status, body = self.request('DELETE', '/files/durable.bin', headers={'If-Match': f'"{version}"'})
+            self.assertEqual(status, 503)
+            self.assertNotIn('outcome', json.loads(body))
+            self.assertFalse(target.exists())
 
     def test_download_checks_the_open_file_against_the_listed_version(self):
         target = self.desktop.transfer_dir / 'data.bin'
