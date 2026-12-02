@@ -48,7 +48,7 @@ const legacyRecheck = createRTCRecheck({
     const previous = rfb, version = connectionEpoch; let adopted = false;
     try {
       if (!await prepareSwitch(signal) || rfb !== previous || connectionEpoch !== version || stopping || document.hidden || !navigator.onLine || pressedKeys.size || pressedPointers.size || pointerControls.busy || desktopInput.composing || desktopInput.busy || performance.now() - lastInteraction < 800 || signal.aborted) return;
-      switching = true; switchingFrom = previous; frameHold.capture(canvas);
+      switching = true; switchingFrom = previous; stopHealth(); frameHold.capture(canvas);
       // Activation can retire the old viewer before its reply reaches us.
       // Soft lifecycle hints must retain this bounded, already-dispatched RPC.
       if (!commit()) return;
@@ -429,7 +429,7 @@ async function probeDirect() {
     prepared = await prepareSwitch(controller.signal);
     if (!prepared || epoch !== connectionEpoch || stopping || controller.signal.aborted) return;
     if (pressedKeys.size || pressedPointers.size || pointerControls.busy || performance.now() - lastInteraction < 800) return;
-    switching = true; switchingFrom = rfb;
+    switching = true; switchingFrom = rfb; stopHealth();
     frameHold.capture(canvas);
     await candidate.control.request('activate', {});
     if (epoch !== connectionEpoch || stopping || controller.signal.aborted) return;
@@ -589,6 +589,9 @@ window.addEventListener('blur', () => { pressedKeys.clear(); pressedPointers.cle
 function networkChanged() {
   if (streamClient) { streamClient.wake(); return; }
   if (document.hidden || !navigator.onLine) { legacyRecheck.cancel(); stopHealth(); if (!switching) probeController?.abort(); clearTimeout(probeTimer); probeTimer = null; return; }
+  // Activation may already have retired the old viewer. Its pending reply
+  // owns adoption or recovery, including a wake between disconnect and reply.
+  if (switching) return;
   // NetworkInformation also emits RTT/downlink estimate changes. Once a fresh
   // network check is running, further events must not keep canceling its deadline.
   if (viewing && transport && !healthNetworkCheck) { monitorDirect(250); healthNetworkCheck = true; }

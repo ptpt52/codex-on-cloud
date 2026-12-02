@@ -116,7 +116,9 @@ for (const mode of ['terminal', 'desktop']) for (const seamless of [false, true]
 });
 
 for (const mode of ['terminal', 'desktop']) for (const fault of ['lost reply', 'refusal']) test(`legacy ${mode} recheck recovers from activation ${fault} without replaying input`, async ({ page }) => {
-  const app = await fixture({ mode, rfb: true, webrtc: true });
+  // Exercise activation after the initial frame, independently of raw
+  // framebuffer throughput on a mobile-emulated CI runner.
+  const app = await fixture({ mode, rfb: true, rfbSize: { width: 320, height: 240 }, webrtc: true });
   try {
     await page.addInitScript(({ mode, fault }) => {
       if (window === parent) {
@@ -164,6 +166,7 @@ for (const mode of ['terminal', 'desktop']) for (const fault of ['lost reply', '
     await login(page, app);
     const source = await page.locator('#desktop-frame').getAttribute('src');
     const frame = page.frames().find(frame => frame.url().includes(mode === 'terminal' ? '/terminal/index.html' : '/desktop/index.html'));
+    if (mode === 'desktop') await expect(frame.locator('#status')).toBeHidden();
     await frame.evaluate(() => { window.failActivation = true; });
     await hints(page);
     await expect.poll(() => frame.evaluate(() => window.recheckFaultReplies), { timeout: 15000 }).toBe(1);
@@ -191,7 +194,7 @@ for (const mode of ['terminal', 'desktop']) for (const fault of ['lost reply', '
 });
 
 for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offline', 'visibility-pulse', 'pagehide']) test(`legacy ${mode} retains a committed recheck under ${hint} or closes it on explicit exit`, async ({ page }) => {
-  const app = await fixture({ mode, rfb: true, webrtc: true });
+  const app = await fixture({ mode, rfb: true, rfbSize: { width: 320, height: 240 }, webrtc: true });
   try {
     await page.addInitScript(mode => {
       if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
@@ -230,6 +233,9 @@ for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offli
     await hints(page);
     await expect.poll(() => frame.evaluate(() => typeof window.releaseCommittedRecheck), { timeout: 15000 }).toBe('function');
     expect(await frame.evaluate(() => window.committedReply)).toMatchObject({ ok: true, value: { active: true } });
+    if (mode === 'desktop' && hint === 'visibility-pulse') {
+      await expect.poll(() => frame.evaluate(() => window.committedPeers[0].channels.find(c => c.label === 'codex-control').channel.readyState)).toBe('closed');
+    }
     await frame.evaluate(hint => {
       if (hint === 'offline') { Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline')); }
       else if (hint === 'pagehide') window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
