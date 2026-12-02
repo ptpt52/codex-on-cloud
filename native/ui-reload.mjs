@@ -1,7 +1,6 @@
 import http from 'node:http';
-import net from 'node:net';
-import { dirname } from 'node:path';
-import { lstat, chmod, unlink } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
+import { listenPrivateHTTP } from './private-http.mjs';
 
 // Local maintenance protocol. Never exposed on the panel TCP port or Tunnel.
 export async function requestUIReload(path) {
@@ -22,20 +21,6 @@ export async function requestUIReload(path) {
   });
 }
 export async function serveUIReload(path, reload) {
-  const directory = await lstat(dirname(path));
-  if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o077)) throw Error('维护接口必须位于当前部署用户的私有目录');
-  const previous = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
-  if (previous) {
-    if (!previous.isSocket() || previous.uid !== process.getuid()) throw Error('前端维护接口路径被占用');
-    await new Promise((resolve, reject) => {
-      const probe = net.createConnection(path); const timer = setTimeout(() => probe.destroy(Error('无法确认旧维护接口状态')), 1000);
-      probe.once('connect', () => { probe.destroy(); reject(Error('已有面板维护接口在运行')); });
-      probe.once('error', error => error.code === 'ECONNREFUSED' ? resolve() : reject(error));
-      probe.once('close', () => clearTimeout(timer));
-    });
-    const current = await lstat(path); if (current.ino !== previous.ino || current.dev !== previous.dev) throw Error('维护接口发生变化');
-    await unlink(path);
-  }
   let busy = false;
   const server = http.createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -47,12 +32,5 @@ export async function serveUIReload(path, reload) {
     finally { busy = false; }
   });
   server.maxConnections = 4; server.maxHeadersCount = 8; server.headersTimeout = 3000; server.requestTimeout = 5000; server.maxRequestsPerSocket = 1;
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
-  try { await chmod(path, 0o600); } catch (error) { server.close(); await unlink(path).catch(() => {}); throw error; }
-  const info = await lstat(path);
-  return async () => {
-    await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
-    const current = await lstat(path).catch(() => null);
-    if (current?.ino === info.ino && current.dev === info.dev) await unlink(path).catch(() => {});
-  };
+  return listenPrivateHTTP(server, path);
 }

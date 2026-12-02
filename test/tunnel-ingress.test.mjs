@@ -96,7 +96,9 @@ test('private ingress rejects public directories, occupied paths and live socket
   await symlink(join(root,'elsewhere'),path);await assert.rejects(listenPrivateHTTP(serve(),path));await unlink(path);
   await mkdir(join(root,'public'),{mode:0o755});await chmod(join(root,'public'),0o755);await assert.rejects(listenPrivateHTTP(serve(),join(root,'public','tunnel.sock')),/私有目录/);
   execFileSync('python3',['-c','import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])',path]);
-  const stop=await listenPrivateHTTP(serve(),path);t.after(stop);assert.equal((await stat(path)).mode & 0o777,0o600);
+  const listener=serve(),stop=await listenPrivateHTTP(listener,path);t.after(stop);assert.equal((await stat(path)).mode & 0o777,0o600);
+  assert.equal(listener.listenerCount('error'),0);
   await assert.rejects(listenPrivateHTTP(serve(),path),/运行/);assert.equal((await stat(path)).isSocket(),true);
-  await stop();await assert.rejects(stat(path),{code:'ENOENT'});
+  const closing=stop();assert.equal(stop(),closing);
+  await closing;await assert.rejects(stat(path),{code:'ENOENT'});
 });

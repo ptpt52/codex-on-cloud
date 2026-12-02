@@ -22,13 +22,20 @@ export async function listenPrivateHTTP(server, path) {
     if (current.ino !== previous.ino || current.dev !== previous.dev) throw Error('私有 HTTP socket 已变化');
     await unlink(path);
   }
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
-  const info = await lstat(path);
+  await new Promise((resolve, reject) => {
+    const failed = error => { server.off('listening', ready); server.off('error', failed); reject(error); };
+    const ready = () => { server.off('error', failed); resolve(); };
+    server.once('error', failed); server.once('listening', ready);
+    try { server.listen(path); } catch (error) { failed(error); }
+  });
+  let info;
   const clean = async () => {
     const current = await lstat(path).catch(() => null);
-    if (current?.ino === info.ino && current.dev === info.dev) await unlink(path).catch(() => {});
+    if (info && current?.ino === info.ino && current.dev === info.dev) await unlink(path).catch(() => {});
   };
-  try { await chmod(path, 0o600); }
-  catch (error) { await new Promise(resolve => server.close(resolve)); await clean(); throw error; }
-  return async () => { await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }); await clean(); };
+  let closing;
+  const close = () => closing ??= new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }).then(clean);
+  try { info = await lstat(path); await chmod(path, 0o600); }
+  catch (error) { await close(); throw error; }
+  return close;
 }
