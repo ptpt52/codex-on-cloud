@@ -169,13 +169,15 @@ test('short rule editors keep focused fields clear of the save actions', async (
   try {
     await page.setViewportSize({ width: 390, height: 520 });
     await login(page, app); await open(page); await page.locator('#forward-rule-add').click();
-    const footer = page.locator('.forward-rule-footer');
     for (const id of ['forward-target', 'forward-rule-name', 'forward-host']) {
       const field = page.locator('#' + id); await field.focus(); await expect(field).toBeFocused();
-      const input = await field.boundingBox(), actions = await footer.boundingBox();
-      expect(input.y).toBeGreaterThanOrEqual((await page.locator('#forward-rule-title').boundingBox()).y);
-      expect(input.y + input.height).toBeLessThanOrEqual(actions.y + 1);
-      await expect(page.locator('#forward-create')).toBeInViewport();
+      await expect.poll(() => field.evaluate(input => {
+        const label = input.closest('label').getBoundingClientRect();
+        const port = input.form.getBoundingClientRect();
+        const actions = document.querySelector('.forward-rule-footer').getBoundingClientRect();
+        return Math.min(label.top - port.top, Math.min(port.bottom, actions.top) - label.bottom);
+      })).toBeGreaterThanOrEqual(2);
+      await expect(page.locator('#forward-create')).toBeInViewport({ ratio: 1 });
     }
     await page.locator('#forward-rule-name').fill('确认后保存');
     await page.locator('#forward-host').press('Enter');

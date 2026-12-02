@@ -11,6 +11,7 @@ const node = (tag, text = '', className = '') => { const n = document.createElem
 
 export function createForwardAgentsUI({ api, allowed, canManage = () => true, visible, hints }) {
   const $ = id => document.getElementById(id), editor = $('forward-rule-dialog'), confirmation = $('forward-agent-confirm');
+  const form = $('forward-form');
   let agents = [], selectedId = '', selectedSlot = 1, generation = 0, reading, pending, keyRequest, keyRevision = 0, policy = null, edit = null, confirming = null;
   let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, keyCopyAttempt = null;
   const rows = new Map(), tabs = [];
@@ -202,7 +203,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     const agent = selected(); if (!agent || !live() || busy()) return;
     const c = rule?.config || {}, reverse = rule ? c.direction === 'reverse' : true;
     edit = { agentId: agent.id, rule, autoPort: !rule, autoName: !rule, serverHint: rule ? c.hints?.server || '' : hints().server || '' };
-    $('forward-form').reset(); $('forward-rule-name').value = rule?.name || ''; $('forward-rule-enabled').checked = rule ? rule.enabled : true;
+    form.reset(); $('forward-rule-name').value = rule?.name || ''; $('forward-rule-enabled').checked = rule ? rule.enabled : true;
     $('forward-direction').value = reverse ? 'reverse' : 'forward'; $('forward-protocol').value = rule ? forwardRuleType(c) : 'ssh';
     $('forward-local').value = c.localPort || (reverse ? 22001 : 2222); $('forward-host').value = c.targetHost || '127.0.0.1'; $('forward-target').value = c.targetPort || 22;
     $('forward-server-ip').value = edit.serverHint;
@@ -241,7 +242,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   $('forward-rule-add').addEventListener('click', () => openEditor());
   $('forward-rule-close').addEventListener('click', () => closeEditor()); $('forward-rule-cancel').addEventListener('click', () => closeEditor());
   editor.addEventListener('cancel', event => { event.preventDefault(); closeEditor(); });
-  editor.addEventListener('close', () => { edit = null; $('forward-form').reset(); $('forward-rule-error').textContent = ''; });
+  editor.addEventListener('close', () => { edit = null; form.reset(); $('forward-rule-error').textContent = ''; });
   $('forward-rule-name').addEventListener('input', () => { if (edit) edit.autoName = false; });
   $('forward-local').addEventListener('input', () => { if (edit) edit.autoPort = false; refreshDraftDefaults(); });
   $('forward-direction').addEventListener('change', () => {
@@ -276,10 +277,20 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     if (select.dataset.ports !== JSON.stringify(ports)) { select.dataset.ports = JSON.stringify(ports); select.replaceChildren(new Option('从列表选择，或手动填写', ''), ...ports.map(p => new Option(p, p))); }
     select.value = ports.includes(path) ? path : '';
   }
-  $('forward-form').addEventListener('input', renderDirection);
-  $('forward-form').addEventListener('change', renderDirection);
-  $('forward-form').addEventListener('invalid', event => { if ($('forward-rule-advanced').contains(event.target)) $('forward-rule-advanced').open = true; }, true);
-  $('forward-form').addEventListener('submit', async event => {
+  form.addEventListener('focusin', ({ target }) => requestAnimationFrame(() => {
+    if (document.activeElement !== target || form.scrollHeight <= form.clientHeight) return;
+    // WebKit can reveal the caret while clipping the field and its label.
+    const margin = 3;
+    const port = form.getBoundingClientRect();
+    const label = target.closest('label')?.getBoundingClientRect();
+    const bounds = label && label.height + 2 * margin <= port.height ? label : target.getBoundingClientRect();
+    if (bounds.top < port.top + margin) form.scrollTop += Math.floor(bounds.top - port.top - margin);
+    else if (bounds.bottom > port.bottom - margin) form.scrollTop += Math.ceil(bounds.bottom - port.bottom + margin);
+  }));
+  form.addEventListener('input', renderDirection);
+  form.addEventListener('change', renderDirection);
+  form.addEventListener('invalid', event => { if ($('forward-rule-advanced').contains(event.target)) $('forward-rule-advanced').open = true; }, true);
+  form.addEventListener('submit', async event => {
     event.preventDefault(); if (!edit || !live() || busy()) return;
     if (edit.rule && currentRule(edit.rule.id)?.revision !== edit.rule.revision) { update(); return; }
     const reverse = $('forward-direction').value === 'reverse', serial = reverse && $('forward-protocol').value === 'serial';
