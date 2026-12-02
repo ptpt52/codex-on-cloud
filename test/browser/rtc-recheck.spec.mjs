@@ -13,6 +13,48 @@ async function login(page, app) {
   await expect(page.locator('#diag-transport')).toContainText('WebRTC', { timeout: 15000 });
 }
 
+for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }, { mode: 'terminal', streamFailure: true }]) test(
+  `reconnect ${streamFailure ? 'preserves the path when the replacement stream channel fails' : `refreshes a live unified ${mode} candidate without restarting its upstream`}`, async ({ page }) => {
+  const app = await fixture({ mode, rfb: true, webrtc: true, seamless: true });
+  let offers = 0, release;
+  const hold = new Promise(resolve => { release = resolve; });
+  try {
+    await page.addInitScript(({ mode, streamFailure }) => {
+      if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
+      if (location.pathname !== `/${mode}/index.html`) return;
+      window.refreshPeers = [];
+      const Peer = window.RTCPeerConnection;
+      window.RTCPeerConnection = class extends Peer {
+        constructor(...args) { super(...args); window.refreshPeers.push(this); }
+        createDataChannel(label, options) {
+          const channel = super.createDataChannel(label, options);
+          if (streamFailure && this !== window.refreshPeers[0] && label === 'codex-stream') {
+            channel.addEventListener('open', () => { window.failedReplacementStream = true; channel.close(); }, { once: true });
+          }
+          return channel;
+        }
+      };
+    }, { mode, streamFailure });
+    await page.route(`**/api/${mode}/rtc`, async route => { if (++offers > 1) await hold; await route.continue(); });
+    await login(page, app);
+    const frame = page.frames().find(frame => frame.url().includes(`/${mode}/index.html`));
+    await frame.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online'));
+    });
+    await expect.poll(() => offers).toBe(2);
+    expect(await frame.evaluate(() => window.refreshPeers[0].connectionState)).toBe('connected');
+    const upstream = () => mode === 'terminal' ? app.terminalConnections : app.vncConnections;
+    expect(upstream()).toBe(1);
+    release();
+    await expect.poll(() => frame.evaluate(() => window.refreshPeers.map(peer => peer.connectionState)), { timeout: 12000 }).toEqual(streamFailure ? ['connected', 'closed'] : ['closed', 'connected']);
+    if (streamFailure) expect(await frame.evaluate(() => window.failedReplacementStream)).toBe(true);
+    await expect(page.locator('#diag-transport')).toContainText('WebRTC');
+    expect(upstream()).toBe(1); expect(offers).toBe(2);
+    expect(app.inputCalls).toEqual([]); expect(app.terminalInputs).toEqual([]); expect(app.managementStats.restarts).toBe(0);
+  } finally { release(); await app.close(); }
+});
+
 for (const mode of ['terminal', 'desktop']) for (const seamless of [false, true]) for (const hint of ['hidden', 'offline']) test(`${mode} ${seamless ? 'unified' : 'legacy'} cancels a manual heartbeat when ${hint} and preserves its live path`, async ({ page }) => {
   const app = await fixture({ mode, rfb: true, webrtc: true, fastConnect: seamless, seamless });
   try {

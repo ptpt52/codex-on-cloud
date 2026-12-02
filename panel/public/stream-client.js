@@ -5,11 +5,23 @@ import { rtcRouteKind } from './rtc-stats.js';
 import { TERMINAL_IDS } from '/terminal-slots.js';
 import { createRoundTrip, createHeartbeatPolicy } from '/health.js';
 import { nodeURL } from '/node-scope.js';
-import { createRTCRecheck } from '/rtc-recheck.js';
+import { createRTCNetworkRefresh, createRTCRecheck } from '/rtc-recheck.js';
 
 const CHUNK = 12 * 1024, integer = n => Number.isSafeInteger(n) && n >= 0 && n <= 2 ** 40;
 const encode = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 const decode = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+
+async function streamChannelOpen(channel, signal) {
+  const ready = () => channel.readyState === 'open' && !signal.aborted;
+  if (channel.readyState !== 'connecting' || signal.aborted) return ready();
+  return new Promise(resolve => {
+    const listeners = new AbortController();
+    const finish = event => { clearTimeout(timer); listeners.abort(); resolve((!event || event.type === 'open') && ready()); };
+    const timer = setTimeout(finish, 3000);
+    for (const event of ['open', 'closing', 'close', 'error']) channel.addEventListener(event, finish, { signal: listeners.signal });
+    signal.addEventListener('abort', finish, { signal: listeners.signal });
+  });
+}
 
 // One browser-visible channel. Network paths may change; the consumer and its
 // parser stay attached. Only downstream bytes can be replayed, never inputs.
@@ -97,7 +109,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     const notice = ['input-unknown', 'input-pressure', 'target-unknown'].includes(reason) ? reason : uncertainInput ? 'input-unknown' : '';
     if (notice) parent.postMessage({ type: 'codex-stream-reset', frame: new URLSearchParams(location.search).get('frame'), reason: notice, eventId: id, path: active?.kind || lastPath }, location.origin);
     for (const peer of peers.values()) { try { if (peer.ready) send(peer, { type: 'end' }); } catch {} }
-    ended = true; activationController?.abort(); recheck.cancel(); directController?.abort();
+    ended = true; activationController?.abort(); networkRefresh.cancel(); recheck.cancel(); directController?.abort();
     for (const [id, pending] of panelRequests) finishPanel(id, panelFailure(pending.action, '连接已关闭，操作结果请核对终端列表'));
     finishTarget(uncertainTarget ? failure('终端切换结果未知，请重新选择') : switchBusy('连接已关闭，切换未发送；恢复后请再点目标终端'));
     for (const timer of [relayTimer, directTimer, promotionTimer, recoveryTimer]) clearTimeout(timer);
@@ -316,15 +328,15 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
       send(peer, { type: 'ack', epoch, at: out });
     } catch { lost(peer); }
   }
-  async function activate(peer, planned = false) {
-    if (ended || peer.gone || !peer.ready || active === peer || document.hidden || !navigator.onLine) return false;
+  async function activate(peer, planned = false, allowed = () => true) {
+    if (ended || peer.gone || !peer.ready || active === peer || document.hidden || !navigator.onLine || !allowed()) return false;
     if (targetPending || claiming || transitioning || creating() || peer.syncing || peer.health.suspect) {
       waiting(targetPending || peer.syncing ? 'target-switch' : peer.health.suspect ? 'heartbeat-suspect' : 'handoff-busy', { path: peer.kind, ...inputProgress() }); return false;
     }
     transitioning = true;
     const controller = activationController = new AbortController(), signal = controller.signal;
     let approved = false, heldPeer, handoff, committing = false; const wasOpened = opened, previous = active;
-    const eligible = () => !signal.aborted && !ended && !peer.gone && peer.writable() && active === previous && !document.hidden && navigator.onLine;
+    const eligible = () => !signal.aborted && !ended && !peer.gone && peer.writable() && active === previous && !document.hidden && navigator.onLine && allowed();
     try {
       if (planned) {
         if (!idle()) { waiting(waitReason(), { path: peer.kind }); return false; }
@@ -512,30 +524,53 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     probeStatus: () => ended ? null : ({ probe: directHalted ? 'stopped' : healthy(peers.get('direct')) ? 'ready' : directController ? 'probing' : 'retrying', probeReason: directHalted ? directStopReason : '' }),
     allowed: () => !ended && !!active?.ready && !targetPending && !directController,
     idle: () => idle() && settled() && inputAck === sent && !creating() && !targetPending && !transitioning && !claiming && healthy(peers.get('relay')),
-    current: () => active && ({ rttMs: active.quality.rttMs ?? socket.rttMs }),
+    current: async automatic => {
+      const peer = active;
+      if (!peer || automatic && !healthy(peer)) return;
+      const routeKind = automatic && peer.transport ? rtcRouteKind(await peer.transport.stats()) : undefined;
+      if (peer === active) return { rttMs: peer.quality.rttMs ?? socket.rttMs, routeKind };
+    },
     open: async signal => {
       clearTimeout(directTimer); directTimer = undefined; ensureRelay();
-      const prepared = preparedProbe = {};
-      prepared.transport = await desktopTransport(viewer, live => { if (!live && prepared.peer) lost(prepared.peer); }, { probe: true, signal, terminal, streamId: id, standby, bootstrap, trace });
+      const prepared = preparedProbe = { target: terminal && { ...terminal } };
+      prepared.transport = await desktopTransport(viewer, live => { if (!live && prepared.peer) lost(prepared.peer); }, { probe: true, signal, terminal: prepared.target, streamId: id, standby, bootstrap, trace });
       return prepared.transport;
     },
+    verify: async (transport, signal) => {
+      // Opening the data channel does not attach the upstream. Only the
+      // later activation and renderer-ready byte can replace the old writer.
+      const channel = transport.video();
+      if (!await streamChannelOpen(channel, signal)) throw Object.assign(Error('候选数据通道未就绪'), { reason: 'channel-timeout' });
+      await transport.control.request('ping', {});
+    },
     replace: async (transport, signal) => {
-      const relay = peers.get('relay'), previous = peers.get('direct');
-      if (signal.aborted || !healthy(relay)) return;
+      const relay = peers.get('relay'), previous = peers.get('direct'), prepared = preparedProbe;
+      const eligible = () => !signal.aborted && !transport.closed && transport.channel?.readyState === 'open' && !targetPending && healthy(relay) &&
+        (!terminal || prepared.target.terminalId === terminal.terminalId && prepared.target.terminalToken === terminal.terminalToken);
+      if (!eligible()) return;
       relay.networkProbe = true; relay.networkProbePending = false;
-      if (active !== relay && !await activate(relay, true)) return;
-      if (signal.aborted || active !== relay || !healthy(relay)) return;
+      if (active !== relay && !await activate(relay, true, eligible)) return;
+      if (active !== relay) return;
+      if (!eligible()) {
+        if (healthy(previous)) { previous.networkProbe = true; void promote(previous); }
+        return;
+      }
       if (previous) lost(previous);
       directHalted = false; directExpedited = true;
-      const prepared = preparedProbe;
       const peer = await connectDirect(prepared);
       // The lifetime callback belongs to the candidate adopted by this call.
       if (prepared) prepared.peer = peer;
       return peer && !peer.gone ? { retained: true, state: active === peer ? 'selected' : 'verified' } : undefined;
     },
   });
+  const networkRefresh = createRTCNetworkRefresh({
+    allowed: () => !ended && !recheck.running && !directController && !directHalted && canTryDirect() &&
+      !!active?.ready && !!peers.get('direct')?.ready && !targetPending && waitReason() !== 'standby',
+    refresh: async reason => { await recheck.run(undefined, { automatic: reason }); scheduleDirect(); },
+  });
   function wake(event) {
     if (ended) return;
+    networkRefresh.wake(event);
     trace('network-change', { reason: document.hidden ? 'hidden' : !navigator.onLine ? 'offline' : event?.type === 'visibilitychange' ? 'visible' : event?.type === 'online' ? 'online' : 'changed' });
     if (document.hidden || !navigator.onLine) {
       activationController?.abort();

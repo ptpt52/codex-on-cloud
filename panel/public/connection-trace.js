@@ -78,6 +78,7 @@ function clean(value) {
   if (['upload', 'download'].includes(value.direction)) result.direction = value.direction;
   if (Object.hasOwn(TRACE_STAGES, value.stage)) result.stage = value.stage;
   if (value.type.startsWith('recheck-') && Object.hasOwn(TRACE_RECHECK_STEPS, value.step)) result.step = value.step;
+  if (value.type.startsWith('recheck-') && value.automatic === true) result.automatic = true;
   if (value.type === 'recheck-ended' && Object.hasOwn(TRACE_RECHECK_RESULTS, value.result)) result.result = value.result;
   if (value.type === 'recheck-ended' && probeStates.includes(value.probe)) {
     result.probe = value.probe;
@@ -233,7 +234,8 @@ function cleanCurrent(value) {
 
 export function traceDescription(event, now = Date.now()) {
   const states = { new: '新建', checking: '正在探测', connecting: '正在连接', connected: '已连接', completed: '已完成', disconnected: '暂时断开', failed: '失败', closed: '已关闭', gathering: '正在收集', complete: '收集完成' };
-  const parts = [TRACE_LABELS[event.type], event.stage && TRACE_STAGES[event.stage], event.phase && ({ ice: 'ICE 路径', peer: '加密连接', gathering: '候选收集' })[event.phase], event.state && states[event.state], event.reason && TRACE_REASONS[event.reason]];
+  const label = (event.automatic && ({ 'recheck-start': '开始网络变化后的直连重测', 'recheck-ended': '网络变化后的直连重测结束' })[event.type]) || TRACE_LABELS[event.type];
+  const parts = [label, event.stage && TRACE_STAGES[event.stage], event.phase && ({ ice: 'ICE 路径', peer: '加密连接', gathering: '候选收集' })[event.phase], event.state && states[event.state], event.reason && TRACE_REASONS[event.reason]];
   if (event.icePairSelected !== undefined) parts.push(event.icePairSelected ? 'ICE 已选路径' : 'ICE 尚未选路径');
   if (event.dtlsState) parts.push(`DTLS ${states[event.dtlsState]}`);
   if (event.sctpState) parts.push(`SCTP ${states[event.sctpState]}`);

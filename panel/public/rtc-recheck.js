@@ -1,16 +1,47 @@
-import { pathPreferred } from './transport-policy.js';
+import { pathPreferred, ROUTE_COOLDOWN } from './transport-policy.js';
 import { rtcRouteKind } from './rtc-stats.js';
 
 const failureReasons = Object.freeze({ rpc_timeout: 'rpc-timeout', heartbeat_timeout: 'heartbeat', local_http_timeout: 'local-http-timeout', local_http_error: 'local-http-error', peer_closed: 'peer-closed', channel_error: 'channel-error', control_protocol: 'control-protocol', control_send: 'control-send' });
 const candidateReasons = ['unsupported', 'disabled', 'auth', 'target', 'busy', 'native-busy', 'queue-timeout', 'negotiation-timeout', 'negotiation', 'connection', 'signaling', 'signaling-timeout', 'gathering-timeout', 'ice-timeout', 'channel-timeout', 'timeout', 'protocol', 'signal-failed'];
 
+// Network Information can report changing bandwidth on the same interface.
+// Coalesce those hints, ignore short visibility pulses, and leave failed-path
+// retries to the existing route policy.
+export function createRTCNetworkRefresh({ allowed, refresh, now = () => performance.now() }) {
+  let timer, hiddenAt, offline = false, trigger, lastRefresh = -Infinity;
+  function cancel() { clearTimeout(timer); timer = trigger = undefined; }
+  function wake(event) {
+    const time = now(), online = navigator.onLine;
+    const resumed = !document.hidden && hiddenAt !== undefined && time - hiddenAt >= 10000;
+    if (document.hidden) hiddenAt ??= time; else hiddenAt = undefined;
+    const reconnected = offline && online;
+    offline = !online;
+    if (resumed || reconnected) trigger = 'restored';
+    else if (event?.type === 'change') trigger ??= 'change';
+    if (document.hidden || !online) {
+      // A switch while hidden may precede a short foreground resume.
+      clearTimeout(timer); timer = undefined; return;
+    }
+    if (!trigger || timer !== undefined) return;
+    if (time - lastRefresh < ROUTE_COOLDOWN || !allowed()) { trigger = undefined; return; }
+    timer = setTimeout(() => {
+      const reason = trigger;
+      timer = trigger = undefined;
+      if (document.hidden || !navigator.onLine || !allowed()) return;
+      lastRefresh = now();
+      void refresh(reason);
+    }, 500);
+  }
+  return { wake, cancel };
+}
+
 // One explicit probe, no queue. Candidate admission is bounded to 26 seconds.
 // Service promotion and legacy viewer activation can commit to their bounded
 // RPC: soft lifecycle cancellation then waits for adoption; explicit shutdown
 // still aborts the peer.
-export function createRTCRecheck({ open, current, allowed, idle, replace, trace = () => {}, probeStatus = () => null }) {
+export function createRTCRecheck({ open, current, allowed, idle, verify, replace, trace = () => {}, probeStatus = () => null }) {
   let pending, committing = false;
-  return { get running() { return !!pending; }, cancel({ force = false } = {}) { if (!committing || force) pending?.abort(); }, async run(report = () => {}) {
+  return { get running() { return !!pending; }, cancel({ force = false } = {}) { if (!committing || force) pending?.abort(); }, async run(report = () => {}, { automatic } = {}) {
     if (pending) { report({ state: 'busy' }); return; }
     if (!allowed() || document.hidden || !navigator.onLine) { report({ state: 'unavailable' }); return; }
     const controller = pending = new AbortController(), timer = setTimeout(() => controller.abort(), 26000);
@@ -29,7 +60,7 @@ export function createRTCRecheck({ open, current, allowed, idle, replace, trace 
       return value;
     };
     const startedAt = performance.now();
-    const log = type => { try { trace(type, { path: 'direct', step, durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+    const log = type => { try { trace(type, { path: 'direct', step, durationMs: Math.max(0, Math.round(performance.now() - startedAt)), ...(automatic ? { automatic: true } : {}),
       ...(type === 'recheck-ended' ? { result, reason, outcome, status, ...probeStatus() } : {}) }); } catch { /* Diagnostics never control adoption. */ } };
     try {
       log('recheck-start');
@@ -44,10 +75,16 @@ export function createRTCRecheck({ open, current, allowed, idle, replace, trace 
       await wait(() => candidate.start());
       step = 'health';
       for (let n = 0; n < 3; n++) await wait(() => candidate.health.ping());
+      if (verify) await wait(() => verify(candidate, controller.signal));
       step = 'stats';
-      const route = await wait(() => candidate.stats()), previous = await wait(current);
+      const route = rtcRouteKind(await wait(() => candidate.stats())), previous = await wait(() => current(!!automatic));
       if (controller.signal.aborted || !allowed() || document.hidden || !navigator.onLine) throw Error('cancelled');
-      if (previous && Number.isFinite(previous.rttMs) && !pathPreferred({ candidateMs: candidate.health.rttMs, currentMs: previous.rttMs, candidate: 'direct', turn: rtcRouteKind(route) !== 'direct' })) {
+      const unverifiedAgainstDirect = automatic && previous?.routeKind === 'direct' && route !== 'direct';
+      const candidateMs = candidate.health.rttMs, currentMs = previous?.rttMs;
+      const gain = Number.isFinite(candidateMs) && Number.isFinite(currentMs) && currentMs - candidateMs >= Math.max(15, currentMs * .2);
+      const insufficientGain = automatic === 'change' && previous?.routeKind === 'direct' && !gain;
+      if (unverifiedAgainstDirect || insufficientGain || previous && Number.isFinite(previous.rttMs) &&
+          !pathPreferred({ candidateMs, currentMs, candidate: 'direct', turn: route !== 'direct' })) {
         result = 'kept'; reason = 'quality'; outcome = 'confirmed'; report({ state: result, reason }); return;
       }
       step = 'idle';

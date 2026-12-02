@@ -1,7 +1,8 @@
 import { directRetry } from './transport-policy.js';
 import { desktopTransport } from '/rtc-transport.js';
 import { createFileClient } from './file-client.js';
-import { createRTCRecheck } from './rtc-recheck.js';
+import { createRTCNetworkRefresh, createRTCRecheck } from './rtc-recheck.js';
+import { rtcRouteKind } from './rtc-stats.js';
 import { FILE_MAX, FILE_DOWNLOAD_MAX } from './file-wire.js';
 const routes = { 'GET /api/state': 'state', 'GET /api/diagnostics': 'diagnostics', 'GET /api/files': 'files', 'POST /api/files/delete': 'file-delete', 'GET /api/forward': 'forward-list' };
 export const serviceAction = (path, method) => method === 'GET' && /^\/api\/files\?page=(?:1|[a-f0-9]{32}\.[1-9]\d{0,2})$/.test(path) ? 'files'
@@ -152,8 +153,9 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
       }
     }
   }
-  function wake() {
+  function wake(event) {
     if (!running) return;
+    networkRefresh.wake(event);
     if (document.hidden || !navigator.onLine) {
       cancelMonitor(); healthMisses = 0; clearTimeout(retry); retry = undefined; recheck.cancel();
       if (!current) pending?.abort();
@@ -167,7 +169,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
     probeStatus: () => !running ? null : ({ probe: halted ? 'stopped' : current && state.ready ? 'ready' : pending ? 'probing' : 'retrying', probeReason: halted ? state.issue : '' }),
     allowed: () => running && !pending,
     idle: () => !busy && !files?.busy && !checking && !replacing && canReplace(),
-    current: () => current && !current.control?.draining && ({ rttMs: current.health.rttMs }),
+    current: () => current && !current.closed && !current.control?.draining && ({ rttMs: current.health.rttMs, routeKind: rtcRouteKind(state.route) }),
     open: async signal => {
       let candidate; const promoteRequired = !!current;
       candidate = await desktopTransport(viewer, () => {}, { service: true, recheck: promoteRequired, probe: true, trace, signal, bootstrap: options,
@@ -202,6 +204,10 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
       }
     },
   });
+  const networkRefresh = createRTCNetworkRefresh({
+    allowed: () => running && !halted && !pending && !recheck.running && !!current && state.ready,
+    refresh: async reason => { await recheck.run(undefined, { automatic: reason }); if (running && !current) schedule(1000); },
+  });
   window.addEventListener('online', wake); window.addEventListener('offline', wake); navigator.connection?.addEventListener('change', wake);
   document.addEventListener('visibilitychange', wake);
   return { state, get running() { return running; }, get ready() { return !!current && !current.closed && state.ready && !current.control?.draining; }, get busy() { return busy; },
@@ -211,7 +217,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
     get helperFiles() { return !replacing && current?.features?.helperDownloadsProtocol === 1 && files?.ready ? files : null; },
     start() { if (running) return; running = true; epoch++; delay = 15000; attempts = 0; halted = false; void probe(); },
     wake, async recheck(report) { await recheck.run(report); if (running && !current) schedule(1000); },
-    stop() { running = false; epoch++; recheck.cancel({ force: true }); clearTimeout(retry); pending?.abort(); pending = undefined; retire(); },
+    stop() { running = false; epoch++; networkRefresh.cancel(); recheck.cancel({ force: true }); clearTimeout(retry); pending?.abort(); pending = undefined; retire(); },
     async request(action, body, signal) {
       const peer = current;
       if (!peer || !state.ready || peer.control?.draining || busy || replacing || signal?.aborted) throw Object.assign(Error('服务直连未就绪，本次操作未发送'), { outcome: 'rejected' });

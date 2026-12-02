@@ -985,7 +985,7 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
   return data;
 }
 function cacheRTC(value) {
-  if (typeof value?.webrtc === 'boolean' && typeof value.rtcStunUrl === 'string' && value.rtcStunUrl.length <= 256) rtcConfig = { webrtc: value.webrtc, rtcStunUrl: value.rtcStunUrl, rtcIceServers: rtcIceServers(value), rtcIceExpiresAt: Number.isSafeInteger(value.rtcIceExpiresAt) ? value.rtcIceExpiresAt : undefined };
+  if (typeof value?.webrtc === 'boolean' && typeof value.rtcStunUrl === 'string' && value.rtcStunUrl.length <= 256) rtcConfig = { webrtc: value.webrtc, rtcTrickle: value.rtcTrickle === 1 ? 1 : 0, rtcStunUrl: value.rtcStunUrl, rtcIceServers: rtcIceServers(value), rtcIceExpiresAt: Number.isSafeInteger(value.rtcIceExpiresAt) ? value.rtcIceExpiresAt : undefined };
 }
 function finishPanelRequest(id, error, value) {
   const pending = panelRequests.get(id); if (!pending) return;

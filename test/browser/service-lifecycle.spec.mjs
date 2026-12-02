@@ -103,6 +103,33 @@ test('network hint storms coalesce service probes without retiring a healthy RTC
   } finally { await stop(page, app); }
 });
 
+for (const failure of [false, true]) test(`reconnect probes a fresh service association while retaining the live one (${failure ? 'failed candidate' : 'verified candidate'})`, async ({ page }) => {
+  const app = await fixture({ webrtc: true });
+  let offers = 0, release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/service/rtc', async route => {
+    if (++offers === 1) return route.continue();
+    await hold;
+    return failure ? route.fulfill({ status: 503, json: { error: '候选协商暂不可用' } }) : route.continue();
+  });
+  try {
+    await isolatedService(page, app);
+    await expect.poll(() => page.evaluate(() => window.serviceLink.ready)).toBe(true);
+    await page.evaluate(() => {
+      window.initialService = window.serviceLink.transport;
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online'));
+      for (let n = 0; n < 30; n++) window.dispatchEvent(new Event('online'));
+    });
+    await expect.poll(() => offers).toBe(2);
+    expect(await page.evaluate(() => window.serviceLink.ready && window.serviceLink.transport === window.initialService)).toBe(true);
+    release();
+    await expect.poll(() => page.evaluate(() => window.serviceEvents.find(event => event.type === 'recheck-ended' && event.automatic)?.result)).toBe(failure ? 'failed' : 'selected');
+    expect(await page.evaluate(() => ({ same: window.serviceLink.transport === window.initialService, ready: window.serviceLink.ready }))).toEqual({ same: failure, ready: true });
+    expect(offers).toBe(2);
+  } finally { release(); await stop(page, app); }
+});
+
 test('foreground service recovery survives an aborted native offer settling after the wake timer', async ({ page }) => {
   const app = await fixture({ webrtc: true });
   await page.addInitScript(() => {

@@ -56,10 +56,14 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
   async function negotiate({ token, session, viewer, body, headers, signal }) {
     if (!config.webrtc) throw error(404, '服务端已关闭直连');
     if (stopped || !authorized(token)) throw error(401, '登录已失效');
-    if (!/^[a-f0-9-]{16,64}$/.test(viewer || '') || Object.keys(body).some(key => !['type', 'sdp', 'hints', 'recheck'].includes(key)) || body.recheck !== undefined && body.recheck !== true) throw error(400, '服务协商参数无效');
-    let hints, offer;
+    if (!/^[a-f0-9-]{16,64}$/.test(viewer || '') || Object.keys(body).some(key => !['type', 'sdp', 'hints', 'recheck', 'trickle'].includes(key)) || body.recheck !== undefined && body.recheck !== true) throw error(400, '服务协商参数无效');
+    let hints, initialOffer, offer;
     let ice;
-    try { hints = rtcHints(body.hints); ice = await turn?.(); offer = withHintCandidates(rtcOffer(body, { ipv6: !!config.webrtcIPv6, relay: ice?.relay, hints: [hints.browser] }), hints.browser, { ipv6: !!config.webrtcIPv6 }); }
+    try {
+      hints = rtcHints(body.hints); ice = await turn?.();
+      initialOffer = rtcOffer(body, { ipv6: !!config.webrtcIPv6, relay: ice?.relay, hints: [hints.browser] });
+      offer = withHintCandidates(initialOffer, hints.browser, { ipv6: !!config.webrtcIPv6 });
+    }
     catch (err) { throw error(400, err.message); }
     const base = session.hash + ':' + viewer, key = base + (body.recheck ? ':candidate' : '');
     if (stopped || signal.aborted || !authorized(token)) throw error(401, '登录或协商已失效');
@@ -106,13 +110,22 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
           if (!valid() || !live()) throw error(401, '登录或服务连接已失效');
           return result;
         } });
-      const answer = withHintCandidates(await entry.peer.answer(offer), hints.server, { ipv6: !!binds.ipv6Address });
+      const answer = withHintCandidates(await entry.peer.answer(offer, body.trickle ? initialOffer : undefined), hints.server, { ipv6: !!binds.ipv6Address });
       if (!valid()) throw error(401, '登录或协商已失效');
       entry.answeredAt = performance.now();
       return answer;
     } catch (err) { await entry.close(); throw err; }
   }
+  function addCandidates({ token, session, viewer, body }) {
+    if (stopped || !/^[a-f0-9-]{16,64}$/.test(viewer || '')) return false;
+    const base = session.hash + ':' + viewer;
+    for (const key of [base, base + ':candidate']) {
+      const entry = pages.get(key);
+      if (entry?.token === token && entry.peer?.trickleId === body.id) return entry.peer.addCandidates(body);
+    }
+    return false;
+  }
   function revalidate() { for (const entry of entries) if (!authorized(entry.token)) void entry.close(); }
   const timer = setInterval(revalidate, 1000).unref();
-  return { negotiate, revalidate, async close() { stopped = true; clearInterval(timer); await Promise.allSettled([...entries].map(e => e.close())); } };
+  return { negotiate, addCandidates, revalidate, async close() { stopped = true; clearInterval(timer); await Promise.allSettled([...entries].map(e => e.close())); } };
 }

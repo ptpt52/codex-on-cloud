@@ -14,6 +14,7 @@ import { managerRequest } from './manager-client.mjs';
 import { loadedBackendVersion } from '../native/backend-version.mjs';
 import { createRTCBridge, rtcOffer, rtcBindAddresses } from './rtc.mjs';
 import { rtcHints, withHintCandidates } from './rtc-hints.mjs';
+import { rtcTrickleRequest, RTC_TRICKLE_BODY_LIMIT } from './rtc-trickle.mjs';
 import { validateInput } from '../native/input.mjs';
 import { clipboardSource } from '../native/clipboard.mjs';
 import { terminalTarget } from '../native/terminals.mjs';
@@ -154,7 +155,8 @@ export async function createPanel(config) {
   };
   const rtcConfig = async (wait = true) => {
     const turn = await turnConfig(wait);
-    return { serviceProtocol: 1, webrtc: config.webrtc === true, rtcStunUrl: config.webrtc ? config.webrtcStunUrl || '' : '', rtcIceServers: config.webrtc && turn ? turn.iceServers : [], rtcIceExpiresAt: turn?.expiresAt };
+    return { serviceProtocol: 1, webrtc: config.webrtc === true, ...(config.webrtc ? { rtcTrickle: 1 } : {}),
+      rtcStunUrl: config.webrtc ? config.webrtcStunUrl || '' : '', rtcIceServers: config.webrtc && turn ? turn.iceServers : [], rtcIceExpiresAt: turn?.expiresAt };
   };
   const services = createServiceRTC({ config, authorized: token => auth.get(token), port: () => server.address().port, turn: turnConfig, helperDownloads: true,
     connectFiles: (channel, valid, headers, signal, fail) => attachServiceFiles(channel, { valid, headers, signal, fail, entryBasePath, port: () => server.address().port }) });
@@ -443,6 +445,13 @@ export async function createPanel(config) {
       const headers = { host: req.headers.host, origin: req.headers.origin, cookie: req.headers.cookie, 'x-csrf-token': session.csrf, 'x-viewer-id': req.headers['x-viewer-id'] || '', ...(config.nodeId ? { 'x-codex-node': config.nodeId } : {}) };
       return reply(res, 200, await services.negotiate({ token: cookieToken(req.headers.cookie), session, viewer: headers['x-viewer-id'], body, headers, signal: controller.signal }));
     }
+    if (path === '/api/service/rtc/candidates' && req.method === 'POST') {
+      requireWrite(req);
+      const body = rtcTrickleRequest(await jsonBody(req, RTC_TRICKLE_BODY_LIMIT)), session = requireWrite(req);
+      const accepted = !res.destroyed && await services.addCandidates({ token: cookieToken(req.headers.cookie), session, viewer: req.headers['x-viewer-id'], body });
+      if (!accepted) throw new HttpError(409, '本轮连接候选已失效');
+      return reply(res, 200, { ok: true });
+    }
     if (path.startsWith('/api/')) {
       const session = requireSession(req);
       const shared = ['/api/desktop/claim', '/api/files', '/api/forward'].includes(path) || path.startsWith('/api/files/') || path.startsWith('/api/forward/download/') || req.method === 'GET' && (path.startsWith('/api/file-progress/') || ['/api/forward/agents', '/api/forward/agents/key'].includes(path));
@@ -583,6 +592,13 @@ export async function createPanel(config) {
       if (owner?.viewer !== viewer || owner?.session !== session.hash) owner = { viewer, session: session.hash, lockRevision: access.screenRevision };
       return reply(res, 200, { ok: true, access: accessState(req, session) });
     }
+    if (['/api/desktop/rtc/candidates', '/api/terminal/rtc/candidates'].includes(path) && req.method === 'POST') {
+      const body = rtcTrickleRequest(await ownedBody(req, RTC_TRICKLE_BODY_LIMIT));
+      const mode = path.split('/')[2], token = cookieToken(req.headers.cookie);
+      const bridge = [...sockets.values()].find(state => state.mode === mode && state.token === token && state.socket?.trickleId === body.id)?.socket;
+      if (!bridge || res.destroyed || !await bridge.addCandidates(body)) throw new HttpError(409, '本轮连接候选已失效');
+      return reply(res, 200, { ok: true });
+    }
     if (['/api/desktop/rtc', '/api/terminal/rtc'].includes(path) && req.method === 'POST') {
       const terminalMode = path === '/api/terminal/rtc';
       const expected = owner;
@@ -591,11 +607,12 @@ export async function createPanel(config) {
       const mode = terminalMode ? 'terminal' : 'desktop', standby = resumable && body.standby === true && config.mode !== 'terminal';
       if (resumable && (config.streamProtocol !== 1 || !STREAM_ID.test(body.streamId))) throw new HttpError(400, '会话协议无效');
       if (!config.webrtc) throw new HttpError(404, '未启用桌面直连');
-      let offer, hints, relay, iceServers = [];
+      let initialOffer, offer, hints, relay, iceServers = [];
       try {
         hints = rtcHints(body.hints);
         const turn = await turnConfig();
-        offer = withHintCandidates(rtcOffer(body, { ipv6: config.webrtcIPv6 === true, relay: turn?.relay, hints: [hints.browser] }), hints.browser, { ipv6: config.webrtcIPv6 === true });
+        initialOffer = rtcOffer(body, { ipv6: config.webrtcIPv6 === true, relay: turn?.relay, hints: [hints.browser] });
+        offer = withHintCandidates(initialOffer, hints.browser, { ipv6: config.webrtcIPv6 === true });
         iceServers = turn?.iceServers || []; relay = turn?.relay;
       } catch (error) { throw new HttpError(400, error.message); }
       let target;
@@ -674,7 +691,7 @@ export async function createPanel(config) {
         state.socket = bridge;
         sockets.set(bridge, state);
         res.once('close', () => { if (!res.writableFinished) void bridge.destroy(); });
-        const answer = withHintCandidates(await bridge.answer(offer), hints.server, { ipv6: !!binds.ipv6Address });
+        const answer = withHintCandidates(await bridge.answer(offer, body.trickle ? initialOffer : undefined), hints.server, { ipv6: !!binds.ipv6Address });
         requireOwner(req);
         if (!valid()) throw new HttpError(409, '页面控制权已变化');
         return reply(res, 200, answer);

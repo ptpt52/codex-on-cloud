@@ -1,6 +1,6 @@
 import { createControlClient } from '/control.js';
 import { createHealthClient } from '/health.js';
-import { gatherCandidates, selectedRoute, rtcRouteKind, rtcDirectKind } from './rtc-stats.js';
+import { gatherCandidates, waitForFirstCandidate, sendTrickleCandidates, trickleOfferSDP, selectedRoute, rtcRouteKind, rtcDirectKind } from './rtc-stats.js';
 import { disconnectGrace, RTC_SIGNAL_TIMEOUT, RTC_CONNECT_TIMEOUT, RTC_NEGOTIATION_TIMEOUT, RTC_NATIVE_LIMIT, rtcFailureStatus, createRTCNativeWaiter } from './transport-policy.js';
 import { rtcHints, createRTCHints } from '/rtc-hints.js';
 import { nodeHeaders, nodeIdentity } from '/node-scope.js';
@@ -64,7 +64,7 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
       if (!response.ok) { failure(response.type === 'opaqueredirect' ? 'auth' : rtcFailureStatus(response.status), response.status); throw new Error('无法验证连接'); }
       settings = await response.json();
     }
-    const { csrf, webrtc, rtcStunUrl } = settings;
+    const { csrf, webrtc, rtcTrickle } = settings;
     if (controller.signal.aborted) throw new Error('连接已取消');
     if (!webrtc) { failure('disabled'); enabled = false; clearDeadlines(); signal?.removeEventListener('abort', cancel); return null; }
     peer = new RTCPeerConnection({ iceServers: rtcIceServers(settings, { now: Date.now() }) });
@@ -138,7 +138,8 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
         deadline('gathering', 4000);
         const offer = await native.wait(() => peer.createOffer(), controller.signal);
         await native.wait(() => peer.setLocalDescription(offer), controller.signal);
-        await gatherCandidates(peer, controller.signal);
+        if (rtcTrickle === 1) await waitForFirstCandidate(peer, controller.signal);
+        else await gatherCandidates(peer, controller.signal);
         const candidates = (peer.localDescription?.sdp || '').split('\n').filter(line => /^a=candidate:/.test(line));
         trace('rtc-candidates', { path: 'direct', host: candidates.filter(line => / typ host(?:\s|$)/.test(line)).length, reflexive: candidates.filter(line => / typ (?:srflx|prflx)(?:\s|$)/.test(line)).length, relay: candidates.filter(line => / typ relay(?:\s|$)/.test(line)).length });
         trace('rtc-stage', { path: 'direct', stage: 'gathering', durationMs: Math.round(performance.now() - stageAt) });
@@ -148,19 +149,43 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
         trace('rtc-stage', { path: 'direct', stage: 'queued', durationMs: Math.round(performance.now() - waitingAt) });
         deadline('signaling', RTC_SIGNAL_TIMEOUT);
         stageAt = performance.now(); trace('rtc-stage', { path: 'direct', stage: 'signaling' });
-        let answer;
+        const url = entryPath(service ? '/api/service/rtc' : terminal ? '/api/terminal/rtc' : '/api/desktop/rtc');
+        const headers = { 'content-type': 'application/json', 'x-csrf-token': csrf, 'x-viewer-id': viewer, ...nodeHeaders() };
+        let answer, offeredSDP, incremental;
+        const postOffer = () => {
+          offeredSDP = incremental ? trickleOfferSDP(peer.localDescription.sdp) : peer.localDescription.sdp;
+          return fetch(url, { method: 'POST', redirect: 'manual', signal: controller.signal, headers,
+            body: JSON.stringify({ type: 'offer', sdp: offeredSDP, ...(incremental ? { trickle: true } : {}), ...(terminal || {}), ...(service && recheck ? { recheck: true } : {}), ...(streamId ? { streamId, ...(standby ? { standby: true } : {}) } : {}), ...(hints.server || hints.browser ? { hints } : {}) }),
+          });
+        };
         try {
           if (controller.signal.aborted) throw new Error('连接已取消');
-          const result = await fetch(entryPath(service ? '/api/service/rtc' : terminal ? '/api/terminal/rtc' : '/api/desktop/rtc'), { method: 'POST', redirect: 'manual', signal: controller.signal,
-            headers: { 'content-type': 'application/json', 'x-csrf-token': csrf, 'x-viewer-id': viewer, ...nodeHeaders() },
-            body: JSON.stringify({ type: 'offer', sdp: peer.localDescription.sdp, ...(terminal || {}), ...(service && recheck ? { recheck: true } : {}), ...(streamId ? { streamId, ...(standby ? { standby: true } : {}) } : {}), ...(hints.server || hints.browser ? { hints } : {}) }),
-          });
+          incremental = rtcTrickle === 1 && peer.iceGatheringState !== 'complete';
+          let result = await postOffer();
+          // A live tab can retain capabilities from before a backend rollback.
+          // Retry the rejected offer once only after the same session confirms it.
+          if (incremental && result.status === 400) {
+            const capabilities = await fetch(entryPath('/api/me'), { headers: nodeHeaders(), redirect: 'manual', signal: controller.signal });
+            const fresh = capabilities.ok ? await capabilities.json() : null;
+            if (fresh?.webrtc === true && fresh.csrf === csrf && fresh.rtcTrickle !== 1) {
+              incremental = false;
+              await gatherCandidates(peer, controller.signal);
+              result = await postOffer();
+            }
+          }
           if (!result.ok) { const reason = result.type === 'opaqueredirect' ? 'auth' : rtcFailureStatus(result.status); failure(reason, result.status); throw Object.assign(new Error('直连暂不可用'), { reason, status: result.status }); }
           answer = await result.json();
           trace('rtc-stage', { path: 'direct', stage: 'signaling', status: result.status, durationMs: Math.round(performance.now() - stageAt) });
         } finally { release(); }
         stageAt = performance.now(); trace('rtc-stage', { path: 'direct', stage: 'connecting' });
         deadline('connecting', RTC_CONNECT_TIMEOUT);
+        if (incremental && /^[a-f0-9]{32}$/.test(answer?.trickleId || '')) {
+          void sendTrickleCandidates(peer, offeredSDP, async (candidates, end, signal) => {
+            const result = await fetch(url + '/candidates', { method: 'POST', redirect: 'manual', headers, signal,
+              body: JSON.stringify({ id: answer.trickleId, candidates, end }) });
+            return result.ok;
+          }, controller.signal).catch(() => {});
+        }
         await native.wait(() => peer.setRemoteDescription(answer), controller.signal);
         await ready;
         clearDeadlines();

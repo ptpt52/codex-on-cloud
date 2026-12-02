@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRTCRecheck } from '../panel/public/rtc-recheck.js';
-import { createConnectionTrace } from '../panel/public/connection-trace.js';
+import { createRTCNetworkRefresh, createRTCRecheck } from '../panel/public/rtc-recheck.js';
+import { createConnectionTrace, traceDescription } from '../panel/public/connection-trace.js';
 
 function browser(t) {
   for (const [name, value] of Object.entries({ document: { hidden: false }, navigator: { onLine: true } })) {
@@ -27,6 +27,75 @@ test('failed manual candidates report the unchanged automatic probe state separa
     atMs: 0, time: 0, page: 1, mode: 'terminal', standby: false, type: 'recheck-ended', path: 'direct', step: 'candidate',
     result: 'failed', reason: 'auth', status: 403, outcome: 'rejected', durationMs: 0, probe: 'stopped', probeReason: 'auth',
   });
+});
+
+test('network refresh coalesces events, ignores brief hides and cancels when the view is unavailable', t => {
+  browser(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0, allowed = true;
+  const reasons = [];
+  const probe = createRTCNetworkRefresh({ allowed: () => allowed, refresh: reason => { reasons.push(reason); }, now: () => now });
+  const tick = ms => { now += ms; t.mock.timers.tick(ms); };
+  const change = () => probe.wake({ type: 'change' });
+  const visible = hidden => { document.hidden = hidden; probe.wake({ type: 'visibilitychange' }); };
+
+  probe.wake({ type: 'online' });
+  visible(true); tick(1000); visible(false); tick(500);
+  assert.equal(reasons.length, 0);
+  change(); tick(250); change(); tick(250);
+  assert.deepEqual(reasons, ['change']);
+  change(); tick(500);
+  assert.equal(reasons.length, 1);
+  visible(true); tick(30000); visible(false); tick(500);
+  assert.deepEqual(reasons, ['change', 'restored']);
+
+  tick(30000); change(); allowed = false; tick(500);
+  assert.equal(reasons.length, 2);
+  allowed = true;
+  navigator.onLine = false; probe.wake({ type: 'offline' });
+  navigator.onLine = true; probe.wake({ type: 'online' });
+  probe.cancel(); tick(500);
+  assert.equal(reasons.length, 2);
+  navigator.onLine = false; probe.wake({ type: 'offline' });
+  navigator.onLine = true; probe.wake({ type: 'online' }); tick(500);
+  assert.deepEqual(reasons, ['change', 'restored', 'restored']);
+
+  tick(30000); visible(true); change(); tick(500);
+  assert.equal(reasons.length, 3);
+  visible(false); tick(500);
+  assert.deepEqual(reasons, ['change', 'restored', 'restored', 'change']);
+});
+
+test('an automatic refresh preserves an authenticated direct path when the candidate would use TURN', async t => {
+  let replacements = 0, pings = 0;
+  const p = probe(t, { current: automatic => { assert.equal(automatic, true); return { rttMs: 300, routeKind: 'direct' }; },
+    replace: async () => { replacements++; } });
+  p.candidate.health.ping = async () => { pings++; };
+  p.candidate.stats = async () => ({ local: { type: 'relay' }, remote: { type: 'host' } });
+  await p.recheck.run(undefined, { automatic: 'restored' });
+  const event = p.trace.snapshot().at(-1);
+  assert.equal(pings, 3);
+  assert.equal(replacements, 0);
+  assert.equal(p.closes, 1);
+  assert.equal(event.automatic, true);
+  assert.equal(event.result, 'kept');
+  assert.match(traceDescription(event), /网络变化后的直连重测结束/);
+});
+
+test('an ambiguous link hint requires meaningful gain to replace a healthy direct path', async t => {
+  const cases = [
+    { automatic: 'change', rttMs: 34, result: 'kept' },
+    { automatic: 'change', rttMs: null, result: 'kept' },
+    { automatic: 'change', rttMs: 10, result: 'selected' },
+    { automatic: 'restored', rttMs: 34, result: 'selected' },
+  ];
+  const p = probe(t, { current: () => ({ rttMs: 42, routeKind: 'direct' }) });
+  p.candidate.stats = async () => ({ local: { type: 'host' }, remote: { type: 'host' } });
+  for (const { automatic, rttMs, result } of cases) {
+    p.candidate.health.rttMs = rttMs;
+    await p.recheck.run(undefined, { automatic });
+    assert.equal(p.trace.snapshot().at(-1).result, result);
+  }
 });
 
 for (const step of ['candidate', 'connect', 'health', 'stats', 'switch', 'commit']) test(`recheck failure at ${step} records its phase and preserves uncertainty after dispatch`, async t => {

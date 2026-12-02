@@ -48,6 +48,91 @@ export function rtcDirectKind(route) {
 
 export function rtcDirectLabel(kind) { return { vpn: 'VPN', lan: '局域网', ipv6: 'IPv6', nat: 'NAT 打洞', 'public-ipv4': '公网 IPv4' }[kind] || ''; }
 
+const TRICKLE_CANDIDATES = 8, TRICKLE_UPDATES = 4;
+const kindBudget = new Map([['host', 4], ['srflx', 2], ['relay', 2]]);
+const candidateLines = sdp => sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:'));
+function trickleGroup(line) {
+  const [, component, transport, , host, , typ, kind] = line.split(/ +/);
+  if (line.length <= 514 && component === '1' && transport?.toLowerCase() === 'udp' && typ === 'typ' && kindBudget.has(kind)) {
+    return kind + (host.includes(':') ? '6' : '4');
+  }
+}
+
+// Take one of each address family and candidate kind before taking extras.
+// Limit host addresses so later server-reflexive and relay candidates have room.
+function trickleSelection(sdp, sent, limit, complete = false) {
+  const groups = new Map();
+  for (const line of new Set(candidateLines(sdp))) {
+    if (sent.has(line)) continue;
+    const group = trickleGroup(line);
+    if (!group) continue;
+    if (!groups.has(group)) groups.set(group, []);
+    const rows = groups.get(group);
+    if (rows.length < limit) rows.push(line);
+  }
+  const picked = [];
+  const counts = new Map();
+  for (const line of sent) {
+    const group = trickleGroup(line);
+    if (group) counts.set(group, (counts.get(group) || 0) + 1);
+  }
+  for (let round = 0; round < limit && picked.length < limit; round++) for (const [group, rows] of groups) {
+    const line = rows[round];
+    if (!line || picked.length >= limit) continue;
+    const kind = group.slice(0, -1), other = kind + (group.endsWith('4') ? '6' : '4');
+    const count = counts.get(group) || 0, otherCount = counts.get(other) || 0, maximum = kindBudget.get(kind);
+    if (count + otherCount >= maximum || count === maximum - 1 && !otherCount && (!complete || groups.has(other))) continue;
+    picked.push(line);
+    counts.set(group, count + 1);
+  }
+  return picked;
+}
+
+export function trickleOfferSDP(sdp) {
+  const first = new Set(trickleSelection(sdp, new Set(), 4));
+  return sdp.split(/\r?\n/).filter(line => line !== 'a=end-of-candidates' &&
+    (!line.startsWith('a=candidate:') || first.delete(line))).join('\r\n');
+}
+
+function nextCandidate(peer, signal) {
+  return new Promise(resolve => {
+    const events = ['icecandidate', 'icegatheringstatechange'];
+    const changed = () => {
+      for (const name of events) peer.removeEventListener(name, changed);
+      signal.removeEventListener('abort', changed);
+      resolve();
+    };
+    for (const name of events) peer.addEventListener(name, changed, { once: true });
+    signal.addEventListener('abort', changed, { once: true });
+    if (signal.aborted) changed();
+  });
+}
+
+export async function waitForFirstCandidate(peer, signal) {
+  const wait = AbortSignal.any([signal, AbortSignal.timeout(80)]);
+  while (!wait.aborted && peer.iceGatheringState !== 'complete' &&
+      !trickleSelection(peer.localDescription?.sdp || '', new Set(), 1).length) await nextCandidate(peer, wait);
+}
+
+export async function sendTrickleCandidates(peer, initialSDP, send, signal) {
+  const sent = new Set(candidateLines(initialSDP));
+  const gatherDeadline = AbortSignal.timeout(3000);
+  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+  const waitSignal = AbortSignal.any([requestSignal, gatherDeadline]);
+  for (let updates = 0; updates < TRICKLE_UPDATES && !requestSignal.aborted;) {
+    const complete = gatherDeadline.aborted || peer.iceGatheringState === 'complete';
+    const candidates = trickleSelection(peer.localDescription?.sdp || '', sent, TRICKLE_CANDIDATES - sent.size, complete);
+    const end = complete || candidates.length + sent.size >= TRICKLE_CANDIDATES;
+    if (!end && (!candidates.length || updates === TRICKLE_UPDATES - 1)) {
+      await nextCandidate(peer, waitSignal);
+      continue;
+    }
+    for (const line of candidates) sent.add(line);
+    updates++;
+    if (!await send(candidates.map(line => line.slice(2)), end, requestSignal) || end) return;
+  }
+}
+
 export function gatherCandidates(peer, signal) {
   if (signal.aborted) return Promise.reject(new Error('直连协商已取消'));
   if (peer.iceGatheringState === 'complete') return Promise.resolve();

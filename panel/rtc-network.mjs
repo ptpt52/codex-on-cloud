@@ -129,31 +129,45 @@ export function relayPolicy(value) {
 export function relayAddress(host, port, policy) {
   return !!policy?.addresses?.includes(host) && Number.isInteger(Number(port)) && Number(port) >= policy.minPort && Number(port) <= policy.maxPort;
 }
+
+export const RTC_REMOTE_CANDIDATES = 8;
+const RTC_INITIAL_TRICKLE_CANDIDATES = 4;
+
+export function rtcCandidate(candidate, { ipv6 = false, relay, hints = [] } = {}) {
+  if (!candidate.startsWith('candidate:')) return;
+  const [, component, transport, , host, port, typ, kind] = candidate.slice(10).split(/ +/);
+  const public6 = ipv6 && (globalIPv6(host) || hintedAddress(host, hints, true) && host.includes(':'));
+  const mdns = /^[a-zA-Z0-9-]{1,63}\.local$/.test(host || '');
+  if (component !== '1' || transport?.toLowerCase() !== 'udp' || !/^\d+$/.test(port) || Number(port) < 1024 || Number(port) > 65535 || typ !== 'typ' ||
+      !(kind === 'host' && (peerAddress(host, ipv6, hints) || mdns || public6) ||
+        kind === 'srflx' && (peerAddress(host, ipv6, hints) || public6) || kind === 'relay' && relayAddress(host, port, relay))) return;
+  const group = kind === 'relay' ? 3 : public6 ? 2 : kind === 'srflx' ? 1 : 0;
+  return { group, key: `${public6 ? canonical(host) : mdns ? host.toLowerCase() : host}:${Number(port)}:${kind}` };
+}
+
 // At most eight candidates, reserving room for both address families.
-export function rtcOffer(body, { ipv6 = false, relay, hints = [] } = {}) {
-  if (body.type !== 'offer' || typeof body.sdp !== 'string' || Buffer.byteLength(body.sdp) > 32768 || /\0/.test(body.sdp)) throw new Error('连接协商内容无效');
+export function rtcOffer(body, policy = {}) {
+  if (body.type !== 'offer' || typeof body.sdp !== 'string' || Buffer.byteLength(body.sdp) > 32768 || /\0/.test(body.sdp) ||
+      body.trickle !== undefined && body.trickle !== true) throw new Error('连接协商内容无效');
+  const trickle = body.trickle === true, limit = trickle ? RTC_INITIAL_TRICKLE_CANDIDATES : RTC_REMOTE_CANDIDATES;
   const lines = body.sdp.split(/\r?\n/);
   const media = lines.filter(line => line.startsWith('m='));
   if (media.length !== 1 || !/^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/.test(media[0]) ||
       !lines.some(line => /^a=fingerprint:sha-256 (?:[A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$/.test(line))) throw new Error('仅支持加密桌面数据通道');
-  const host4 = [], reflexive4 = [], v6 = [], relays = [], seen = new Set();
+  const groups = [[], [], [], []], seen = new Set();
   for (const line of lines) {
     if (!line.startsWith('a=candidate:')) continue;
-    const [, component, transport, , host, port, typ, kind] = line.slice(12).split(/ +/);
-    const public6 = ipv6 && (globalIPv6(host) || hintedAddress(host, hints, true) && host.includes(':'));
-    const mdns = /^[a-zA-Z0-9-]{1,63}\.local$/.test(host || '');
-    if (component !== '1' || transport?.toLowerCase() !== 'udp' || !/^\d+$/.test(port) || Number(port) < 1024 || Number(port) > 65535 || typ !== 'typ' ||
-        !(kind === 'host' && (peerAddress(host, ipv6, hints) || mdns || public6) || kind === 'srflx' && (peerAddress(host, ipv6, hints) || public6) || kind === 'relay' && relayAddress(host, port, relay))) continue;
-    const list = kind === 'relay' ? relays : public6 ? v6 : kind === 'srflx' ? reflexive4 : host4, key = `${public6 ? canonical(host) : host}:${Number(port)}:${kind}`;
-    if (list.length >= 8 || seen.has(key)) continue;
-    seen.add(key); list.push(line);
+    const candidate = rtcCandidate(line.slice(2), policy);
+    if (!candidate || groups[candidate.group].length >= limit || seen.has(candidate.key)) continue;
+    seen.add(candidate.key); groups[candidate.group].push(line);
   }
   // Reserve discovery and relay slots even on hosts with many local interfaces.
-  const selected = new Set(), groups = [host4, reflexive4, v6, relays];
-  for (let round = 0; round < 8 && selected.size < 8; round++) for (const group of groups) {
-    if (selected.size < 8 && group[round]) selected.add(group[round]);
+  const selected = new Set();
+  for (let round = 0; round < limit && selected.size < limit; round++) for (const group of groups) {
+    if (selected.size < limit && group[round]) selected.add(group[round]);
   }
-  const filtered = lines.filter(line => !line.startsWith('a=remote-candidates:') && (!line.startsWith('a=candidate:') || selected.delete(line)));
-  if (!filtered.includes('a=end-of-candidates')) filtered.push('a=end-of-candidates');
+  const filtered = lines.filter(line => !line.startsWith('a=remote-candidates:') &&
+    !(trickle && /^a=end-of-candidates(?::|$)/.test(line)) && (!line.startsWith('a=candidate:') || selected.delete(line)));
+  if (!trickle && !filtered.includes('a=end-of-candidates')) filtered.push('a=end-of-candidates');
   return { type: 'offer', sdp: filtered.join('\r\n') };
 }
