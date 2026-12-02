@@ -152,6 +152,7 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
         const url = entryPath(service ? '/api/service/rtc' : terminal ? '/api/terminal/rtc' : '/api/desktop/rtc');
         const headers = { 'content-type': 'application/json', 'x-csrf-token': csrf, 'x-viewer-id': viewer, ...nodeHeaders() };
         let answer, offeredSDP, incremental;
+        const hasTrickleId = () => /^[a-f0-9]{32}$/.test(answer?.trickleId || '');
         const postOffer = () => {
           offeredSDP = incremental ? trickleOfferSDP(peer.localDescription.sdp) : peer.localDescription.sdp;
           return fetch(url, { method: 'POST', redirect: 'manual', signal: controller.signal, headers,
@@ -162,24 +163,25 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
           if (controller.signal.aborted) throw new Error('连接已取消');
           incremental = rtcTrickle === 1 && peer.iceGatheringState !== 'complete';
           let result = await postOffer();
+          if (result.ok) answer = await result.json();
           // A live tab can retain capabilities from before a backend rollback.
-          // Retry the rejected offer once only after the same session confirms it.
-          if (incremental && result.status === 400) {
+          // An older backend may reject the offer or answer without a trickle ID.
+          if (incremental && (result.status === 400 || !service && result.ok && !hasTrickleId())) {
             const capabilities = await fetch(entryPath('/api/me'), { headers: nodeHeaders(), redirect: 'manual', signal: controller.signal });
             const fresh = capabilities.ok ? await capabilities.json() : null;
             if (fresh?.webrtc === true && fresh.csrf === csrf && fresh.rtcTrickle !== 1) {
               incremental = false;
               await gatherCandidates(peer, controller.signal);
               result = await postOffer();
+              if (result.ok) answer = await result.json();
             }
           }
           if (!result.ok) { const reason = result.type === 'opaqueredirect' ? 'auth' : rtcFailureStatus(result.status); failure(reason, result.status); throw Object.assign(new Error('直连暂不可用'), { reason, status: result.status }); }
-          answer = await result.json();
           trace('rtc-stage', { path: 'direct', stage: 'signaling', status: result.status, durationMs: Math.round(performance.now() - stageAt) });
         } finally { release(); }
         stageAt = performance.now(); trace('rtc-stage', { path: 'direct', stage: 'connecting' });
         deadline('connecting', RTC_CONNECT_TIMEOUT);
-        if (incremental && /^[a-f0-9]{32}$/.test(answer?.trickleId || '')) {
+        if (incremental && hasTrickleId()) {
           void sendTrickleCandidates(peer, offeredSDP, async (candidates, end, signal) => {
             const result = await fetch(url + '/candidates', { method: 'POST', redirect: 'manual', headers, signal,
               body: JSON.stringify({ id: answer.trickleId, candidates, end }) });

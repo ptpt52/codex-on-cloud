@@ -3,8 +3,8 @@ import { fixture } from '../fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
-for (const rollback of [false, true]) test(rollback ?
-  'a live browser downgrades a rejected trickle offer after confirming rollback' :
+for (const rollback of [null, 'reject', 'ignore']) test(rollback ?
+  `a live browser downgrades a trickle offer after rollback (${rollback})` :
   'a browser can send an early offer and deliver real candidates after the answer', async ({ page }) => {
   const app = await fixture({ webrtc: true });
   const updates = [], offers = [];
@@ -15,26 +15,39 @@ for (const rollback of [false, true]) test(rollback ?
       delete json.rtcTrickle;
       await route.fulfill({ response, json });
     });
-    await page.route('**/api/service/rtc', async route => {
+    const service = rollback !== 'ignore', endpoint = service ? '/api/service/rtc' : '/api/desktop/rtc';
+    await page.route('**' + endpoint, async route => {
       const offer = route.request().postDataJSON();
       offers.push(offer);
-      if (rollback && offer.trickle) {
+      if (rollback === 'reject' && offer.trickle) {
         await page.evaluate(() => { window.releaseCandidates = true; });
         return route.fulfill({ status: 400, json: { error: 'unsupported offer' } });
       }
       const answer = await route.fetch();
       await page.evaluate(() => { window.releaseCandidates = true; });
+      if (rollback === 'ignore' && offer.trickle) {
+        const json = await answer.json();
+        delete json.trickleId;
+        return route.fulfill({ response: answer, json });
+      }
       await route.fulfill({ response: answer });
     });
-    await page.route('**/api/service/rtc/candidates', async route => {
+    await page.route('**' + endpoint + '/candidates', async route => {
       const response = await route.fetch();
       updates.push({ body: route.request().postDataJSON(), status: response.status() });
       await route.fulfill({ response });
     });
     await page.goto(app.config.origin + '/trickle-check.html');
-    await page.evaluate(async ({ username, password }) => {
+    await page.evaluate(async ({ username, password, service }) => {
       const login = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) });
       const settings = await login.json();
+      const viewer = 'a'.repeat(32);
+      if (!service) {
+        const claimed = await fetch('/api/desktop/claim', { method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-csrf-token': settings.csrf },
+          body: JSON.stringify({ viewer }) });
+        if (!claimed.ok) throw Error('claim failed');
+      }
       window.RTCPeerConnection = class extends RTCPeerConnection {
         get iceGatheringState() { return window.releaseCandidates ? super.iceGatheringState : 'gathering'; }
         get localDescription() {
@@ -44,12 +57,12 @@ for (const rollback of [false, true]) test(rollback ?
         }
       };
       const { desktopTransport } = await import('/rtc-transport.js');
-      const transport = window.trickleTransport = await desktopTransport('a'.repeat(32), () => {}, {
-        service: true, probe: true, bootstrap: () => settings,
+      const transport = window.trickleTransport = await desktopTransport(viewer, () => {}, {
+        service, probe: true, bootstrap: () => settings,
       });
       await transport.start();
       window.trickleReady = true;
-    }, { username: app.config.username, password: app.config.password });
+    }, { username: app.config.username, password: app.config.password, service });
     expect(await page.evaluate(() => window.trickleReady)).toBe(true);
     expect(offers[0].trickle).toBe(true);
     expect(offers[0].sdp).not.toMatch(/a=candidate:|a=end-of-candidates/);
