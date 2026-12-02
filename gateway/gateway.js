@@ -37,7 +37,12 @@ async function api(path, { method = 'GET', body, signal } = {}) {
   } finally { clearTimeout(timer); controllers.delete(controller); }
 }
 function health(value) { return value.ready === true ? '就绪' : value.ready === false ? '当前不可用' : '尚未检查'; }
-function renderHealth(row, node) { row.querySelector('.node-health').textContent = health(node) + (node.checkedAt ? ' · ' + new Date(node.checkedAt).toLocaleTimeString() + ' 检查' : ''); }
+function renderHealth(row, node, failed = false) {
+  const last = health(node) + (node.checkedAt ? ' · ' + new Date(node.checkedAt).toLocaleTimeString() + ' 检查' : '');
+  row.querySelector('.node-health').textContent = failed
+    ? '本次检查未完成' + (node.checkedAt ? '，上次为' + last : '，可刷新状态重试')
+    : last;
+}
 function render() {
   $('nodes').replaceChildren(); $('active-name').textContent = state.activeName || '尚未选择'; $('enter').hidden = !state.activeId;
   $('summary').textContent = `已接入 ${state.total} 台机器` + (state.pending ? ' · 正在核对一次切换' : '');
@@ -63,11 +68,16 @@ async function probes(epoch) {
   try {
     await Promise.all(Array.from({ length: Math.min(4, nodes.length) }, async () => {
       while (index < nodes.length && !controller.signal.aborted && epoch === generation && state && !busy) {
-        const node = nodes[index++]; try {
+        const node = nodes[index++], row = [...$('nodes').children].find(row => row.dataset.nodeId === node.id);
+        try {
           const value = await api('probe', { method: 'POST', body: { nodeId: node.id }, signal: controller.signal });
-          if (epoch !== generation || !state) return; Object.assign(node, value);
-          const row = [...$('nodes').children].find(row => row.dataset.nodeId === node.id); if (row) renderHealth(row, node);
-        } catch { /* A failed probe leaves the last known status. */ }
+          if (controller.signal.aborted || epoch !== generation || !state) return;
+          if (typeof value?.ready !== 'boolean') throw Error('节点健康状态无效');
+          node.ready = value.ready; node.checkedAt = value.checkedAt;
+          if (row) renderHealth(row, node);
+        } catch {
+          if (row && !controller.signal.aborted && epoch === generation && state) renderHealth(row, node, true);
+        }
       }
     }));
   } finally { if (probeController === controller) probeController = undefined; }

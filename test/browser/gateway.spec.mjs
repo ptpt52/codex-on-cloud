@@ -255,3 +255,20 @@ test('terminal and file WebRTC remain direct through the fixed gateway without H
     expect(a.files.get('direct.txt').toString()).toBe('direct through gateway'); expect(bodies).toBe(0); expect(a.terminalInputs).toEqual([]);
   } finally { await h.close(); }
 });
+
+test('a failed node check identifies stale health and a subsequent refresh recovers just that row', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  try {
+    const a = await h.add(1), b = await h.add(2);
+    const health = entry => page.locator('[data-node-id="' + entry.gatewayEntry.id + '"] .node-health');
+    let fail = true;
+    await page.route('**/__nodes/api/probe', route => fail && route.request().postDataJSON().nodeId === a.gatewayEntry.id
+      ? route.fulfill({ status: 503, json: { error: '节点检查暂不可用' } }) : route.continue());
+    await control(page, h);
+    await expect(health(a)).toContainText('本次检查未完成，上次为就绪');
+    await expect(health(b)).toHaveText(/^就绪/);
+    fail = false; await page.locator('#refresh').click();
+    await expect(health(a)).toHaveText(/^就绪/);
+    await expect(health(b)).toHaveText(/^就绪/);
+  } finally { await h.close(); }
+});
