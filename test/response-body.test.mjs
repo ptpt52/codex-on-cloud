@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { link, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readResponseBytes } from '../native/response-body.mjs';
 import { installFrpc } from '../selfhost/frpc.mjs';
+import { installCloudflared } from '../scripts/install-cloudflared.mjs';
 
 test('bounded response reads preserve empty, exact-limit and fragmented binary data', async () => {
   assert.deepEqual(await readResponseBytes(new Response(''), 0), Buffer.alloc(0));
@@ -32,4 +33,22 @@ test('frpc installer rejects and cancels an advertised oversize package before w
   const request = async () => new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: { 'content-length': String(64 * 1024 * 1024 + 1) } });
   await assert.rejects(installFrpc({ root, arch: 'x64', platform: 'linux', request }), /超过 64 MiB/);
   assert.equal(cancelled, true); assert.deepEqual(await readdir(join(root, 'data', 'selfhost-node', 'bin')), []);
+});
+
+test('cloudflared install preserves a foreign install target and recovers its own interrupted publish', { skip: process.platform !== 'linux' || process.getuid?.() === 0 || !['x64', 'arm64'].includes(process.arch) }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'codex-cloudflared-install-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const destination = join(directory, 'cloudflared'), stage = destination + '.installing';
+  const source = join(directory, 'keep');
+  const install = () => installCloudflared({ directory, request: async () => assert.fail('unexpected download') });
+  await writeFile(source, 'previous', { mode: 0o700 });
+  await symlink(source, destination);
+  await assert.rejects(install(), /普通文件/);
+  assert.equal(await readFile(source, 'utf8'), 'previous');
+  await rm(destination);
+  await writeFile(stage, 'previous', { mode: 0o700 });
+  await link(stage, destination);
+  await assert.rejects(install(), /固定版本不符/);
+  await assert.rejects(stat(stage), { code: 'ENOENT' });
+  assert.equal(await readFile(destination, 'utf8'), 'previous');
 });
