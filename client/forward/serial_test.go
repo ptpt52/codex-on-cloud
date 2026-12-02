@@ -201,6 +201,10 @@ func TestSerialSubprocessHasBoundedOpenAndAlwaysReaps(t *testing.T) {
 	if _, err = startSerialCommand(short, cmd, testSerialConfig()); err == nil || cmd.ProcessState == nil {
 		t.Fatal("stalled worker survived open budget")
 	}
+	cmd = command("echo")
+	if _, err = startSerialCommand(short, cmd, testSerialConfig()); err == nil || cmd.Process != nil {
+		t.Fatal("expired serial request started a worker")
+	}
 }
 func TestSerialCopyUsesRawBytesAndFinClosesDevice(t *testing.T) {
 	sockets := make(chan *websocket.Conn, 1)

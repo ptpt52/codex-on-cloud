@@ -92,6 +92,9 @@ func (p *serialProcess) Close() error {
 	return nil
 }
 func startSerialCommand(ctx context.Context, cmd *exec.Cmd, config *serialConfig) (*serialProcess, error) {
+	if ctx.Err() != nil {
+		return nil, failure("serial_open_failed")
+	}
 	// Wait reaps the worker immediately. Own its stdout pipe so Wait cannot
 	// close the read end while the network consumer still has bytes to drain.
 	output, writer, err := os.Pipe()
@@ -138,7 +141,9 @@ func startSerialCommand(ctx context.Context, cmd *exec.Cmd, config *serialConfig
 	}()
 	select {
 	case err = <-first:
-		if err != nil {
+		// Readiness can race the deadline. Hand ownership to the caller only
+		// if the cancellation callback has not started and the context is live.
+		if err != nil || !stop() || ctx.Err() != nil {
 			p.Close()
 			return nil, failure("serial_open_failed")
 		}
