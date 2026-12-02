@@ -103,14 +103,32 @@ test('network hint storms coalesce service probes without retiring a healthy RTC
   } finally { await stop(page, app); }
 });
 
-for (const failure of [false, true]) test(`reconnect probes a fresh service association while retaining the live one (${failure ? 'failed candidate' : 'verified candidate'})`, async ({ page }) => {
+for (const [scenario, expected] of [
+  ['verified candidate', 'selected'],
+  ['unreported candidate route', 'kept'],
+  ['failed candidate', 'failed'],
+]) test(`reconnect probes a fresh service association while retaining the live one (${scenario})`, async ({ page }) => {
   const app = await fixture({ webrtc: true });
   let offers = 0, release;
   const hold = new Promise(resolve => { release = resolve; });
+  // Native browsers can omit the selected pair on a newly opened association.
+  // Control the route evidence while keeping signaling, pings and promotion real.
+  await page.addInitScript(scenario => {
+    let livePeer;
+    RTCPeerConnection.prototype.getStats = async function() {
+      livePeer ??= this;
+      if (this !== livePeer && scenario === 'unreported candidate route') return new Map();
+      return new Map([
+        ['pair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local', remoteCandidateId: 'remote' }],
+        ['local', { type: 'local-candidate', candidateType: 'host' }],
+        ['remote', { type: 'remote-candidate', candidateType: 'host' }],
+      ]);
+    };
+  }, scenario);
   await page.route('**/api/service/rtc', async route => {
     if (++offers === 1) return route.continue();
     await hold;
-    return failure ? route.fulfill({ status: 503, json: { error: '候选协商暂不可用' } }) : route.continue();
+    return scenario === 'failed candidate' ? route.fulfill({ status: 503, json: { error: '候选协商暂不可用' } }) : route.continue();
   });
   try {
     await isolatedService(page, app);
@@ -118,7 +136,7 @@ for (const failure of [false, true]) test(`reconnect probes a fresh service asso
     await page.evaluate(() => {
       window.initialService = window.serviceLink.transport;
       // Exercise adoption with a slower live path, independently of runner RTT.
-      Object.defineProperty(window.initialService.health, 'rttMs', { value: 1000 });
+      Object.defineProperty(window.initialService.health, 'rttMs', { value: 6000 });
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online'));
       for (let n = 0; n < 30; n++) window.dispatchEvent(new Event('online'));
@@ -126,8 +144,9 @@ for (const failure of [false, true]) test(`reconnect probes a fresh service asso
     await expect.poll(() => offers).toBe(2);
     expect(await page.evaluate(() => window.serviceLink.ready && window.serviceLink.transport === window.initialService)).toBe(true);
     release();
-    await expect.poll(() => page.evaluate(() => window.serviceEvents.find(event => event.type === 'recheck-ended' && event.automatic)?.result)).toBe(failure ? 'failed' : 'selected');
-    expect(await page.evaluate(() => ({ same: window.serviceLink.transport === window.initialService, ready: window.serviceLink.ready }))).toEqual({ same: failure, ready: true });
+    const outcome = () => page.evaluate(() => window.serviceEvents.find(event => event.type === 'recheck-ended' && event.automatic));
+    await expect.poll(outcome).toMatchObject(expected === 'kept' ? { result: expected, reason: 'quality' } : { result: expected });
+    expect(await page.evaluate(() => ({ same: window.serviceLink.transport === window.initialService, ready: window.serviceLink.ready }))).toEqual({ same: expected !== 'selected', ready: true });
     expect(offers).toBe(2);
   } finally { release(); await stop(page, app); }
 });
