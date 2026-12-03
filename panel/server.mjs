@@ -155,7 +155,7 @@ export async function createPanel(config) {
   };
   const rtcConfig = async (wait = true) => {
     const turn = await turnConfig(wait);
-    return { serviceProtocol: 1, webrtc: config.webrtc === true, ...(config.webrtc ? { rtcTrickle: 1 } : {}),
+    return { serviceProtocol: 1, webrtc: config.webrtc === true, ...(config.webrtc ? { rtcTrickle: 1, rtcAnswerTrickle: 1 } : {}),
       rtcStunUrl: config.webrtc ? config.webrtcStunUrl || '' : '', rtcIceServers: config.webrtc && turn ? turn.iceServers : [], rtcIceExpiresAt: turn?.expiresAt };
   };
   const services = createServiceRTC({ config, authorized: token => auth.get(token), port: () => server.address().port, turn: turnConfig, helperDownloads: true,
@@ -450,7 +450,7 @@ export async function createPanel(config) {
       const body = rtcTrickleRequest(await jsonBody(req, RTC_TRICKLE_BODY_LIMIT)), session = requireWrite(req);
       const accepted = !res.destroyed && await services.addCandidates({ token: cookieToken(req.headers.cookie), session, viewer: req.headers['x-viewer-id'], body });
       if (!accepted) throw new HttpError(409, '本轮连接候选已失效');
-      return reply(res, 200, { ok: true });
+      return reply(res, 200, body.read ? accepted : { ok: true });
     }
     if (path.startsWith('/api/')) {
       const session = requireSession(req);
@@ -596,8 +596,9 @@ export async function createPanel(config) {
       const body = rtcTrickleRequest(await ownedBody(req, RTC_TRICKLE_BODY_LIMIT));
       const mode = path.split('/')[2], token = cookieToken(req.headers.cookie);
       const bridge = [...sockets.values()].find(state => state.mode === mode && state.token === token && state.socket?.trickleId === body.id)?.socket;
-      if (!bridge || res.destroyed || !await bridge.addCandidates(body)) throw new HttpError(409, '本轮连接候选已失效');
-      return reply(res, 200, { ok: true });
+      const accepted = bridge && !res.destroyed && await bridge.addCandidates(body);
+      if (!accepted) throw new HttpError(409, '本轮连接候选已失效');
+      return reply(res, 200, body.read ? accepted : { ok: true });
     }
     if (['/api/desktop/rtc', '/api/terminal/rtc'].includes(path) && req.method === 'POST') {
       const terminalMode = path === '/api/terminal/rtc';
@@ -646,7 +647,7 @@ export async function createPanel(config) {
         const valid = () => !closing && !maintenancePending && owner === expected && !!auth.get(token) && sockets.get(bridge) === state &&
           (!resumable || streamStates.get(body.streamId)?.stream === stream && (!!streamEntry || JSON.stringify(streamStates.get(body.streamId).target) === JSON.stringify(target)));
         const binds = rtcBindAddresses(config, hints.server, { offer });
-        bridge = createRTCBridge({ ...binds, remoteHints: [hints.browser], iceServers, stunUrl: config.webrtcStunUrl, relay, turnCa: config.selfhostCaBundle, vncSocket: config.vncSocket, valid,
+        bridge = createRTCBridge({ ...binds, remoteHints: [hints.browser], localHint: hints.server, answerTrickle: body.answerTrickle === true, iceServers, stunUrl: config.webrtcStunUrl, relay, turnCa: config.selfhostCaBundle, vncSocket: config.vncSocket, valid,
           ...(resumable ? { connectStream: (channel, authorized, fail) => {
             streamEntry = streamRTC(channel, stream, authorized, fail); return streamEntry;
           } } : terminalMode ? { connectTerminal: (channel, authorized, fail) => {

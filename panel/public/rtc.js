@@ -8,6 +8,27 @@ import { entryPath, entryBasePath } from '/entry-path.js';
 import { rtcIceServers, rtcCredentialsNeedRefresh } from '/rtc-ice.js';
 import { requestRTCOffer, OFFER_LIMITS } from '/rtc-offers.js';
 
+async function receiveAnswerCandidates(peer, read, signal) {
+  // A read is idempotent within this generation. Retry a lost HTTP response
+  // once, before adding anything to the peer.
+  let result;
+  for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+    try {
+      const response = await read();
+      if (!response.ok) return;
+      result = await response.json();
+      break;
+    } catch {}
+  }
+  if (result?.end !== true || !Array.isArray(result.candidates) || result.candidates.length > 12) return;
+  for (const candidate of result.candidates) {
+    if (signal.aborted) return;
+    if (typeof candidate !== 'string' || candidate.length > 512 || !candidate.startsWith('candidate:') || /[^ -~]/.test(candidate)) continue;
+    await native.wait(() => peer.addIceCandidate({ candidate, sdpMLineIndex: 0 }), signal);
+  }
+  if (!signal.aborted) await native.wait(() => peer.addIceCandidate({ candidate: '', sdpMLineIndex: 0 }), signal);
+}
+
 let enabled = true;
 const native = createRTCNativeWaiter();
 // Diagnostics have a separate realm-wide budget. Timed out/closed peers keep
@@ -151,12 +172,12 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
         stageAt = performance.now(); trace('rtc-stage', { path: 'direct', stage: 'signaling' });
         const url = entryPath(service ? '/api/service/rtc' : terminal ? '/api/terminal/rtc' : '/api/desktop/rtc');
         const headers = { 'content-type': 'application/json', 'x-csrf-token': csrf, 'x-viewer-id': viewer, ...nodeHeaders() };
-        let answer, offeredSDP, incremental;
+        let answer, offeredSDP, incremental, answerTrickle = settings.rtcAnswerTrickle === 1;
         const hasTrickleId = () => /^[a-f0-9]{32}$/.test(answer?.trickleId || '');
         const postOffer = () => {
           offeredSDP = incremental ? trickleOfferSDP(peer.localDescription.sdp) : peer.localDescription.sdp;
           return fetch(url, { method: 'POST', redirect: 'manual', signal: controller.signal, headers,
-            body: JSON.stringify({ type: 'offer', sdp: offeredSDP, ...(incremental ? { trickle: true } : {}), ...(terminal || {}), ...(service && recheck ? { recheck: true } : {}), ...(streamId ? { streamId, ...(standby ? { standby: true } : {}) } : {}), ...(hints.server || hints.browser ? { hints } : {}) }),
+            body: JSON.stringify({ type: 'offer', sdp: offeredSDP, ...(incremental ? { trickle: true } : {}), ...(answerTrickle ? { answerTrickle: true } : {}), ...(terminal || {}), ...(service && recheck ? { recheck: true } : {}), ...(streamId ? { streamId, ...(standby ? { standby: true } : {}) } : {}), ...(hints.server || hints.browser ? { hints } : {}) }),
           });
         };
         try {
@@ -166,12 +187,15 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
           if (result.ok) answer = await result.json();
           // A live tab can retain capabilities from before a backend rollback.
           // An older backend may reject the offer or answer without a trickle ID.
-          if (incremental && (result.status === 400 || !service && result.ok && !hasTrickleId())) {
+          if (((incremental || answerTrickle) && result.status === 400) || (incremental && !service && result.ok && !hasTrickleId())) {
             const capabilities = await fetch(entryPath('/api/me'), { headers: nodeHeaders(), redirect: 'manual', signal: controller.signal });
             const fresh = capabilities.ok ? await capabilities.json() : null;
-            if (fresh?.webrtc === true && fresh.csrf === csrf && fresh.rtcTrickle !== 1) {
-              incremental = false;
-              await gatherCandidates(peer, controller.signal);
+            if (fresh?.webrtc === true && fresh.csrf === csrf && ((incremental && fresh.rtcTrickle !== 1) || (answerTrickle && fresh.rtcAnswerTrickle !== 1))) {
+              answerTrickle = answerTrickle && fresh.rtcAnswerTrickle === 1;
+              if (incremental && fresh.rtcTrickle !== 1) {
+                incremental = false;
+                await gatherCandidates(peer, controller.signal);
+              }
               result = await postOffer();
               if (result.ok) answer = await result.json();
             }
@@ -189,6 +213,11 @@ export async function desktopTransport(viewer, controlChanged = () => {}, { prob
           }, controller.signal).catch(() => {});
         }
         await native.wait(() => peer.setRemoteDescription(answer), controller.signal);
+        if (answerTrickle && answer.answerPending === true && hasTrickleId()) {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]);
+          void receiveAnswerCandidates(peer, () => fetch(url + '/candidates', { method: 'POST', redirect: 'manual', headers, signal,
+            body: JSON.stringify({ id: answer.trickleId, read: true }) }), signal).catch(() => {});
+        }
         await ready;
         clearDeadlines();
         trace('rtc-stage', { path: 'direct', stage: 'connecting', durationMs: Math.round(performance.now() - stageAt) });

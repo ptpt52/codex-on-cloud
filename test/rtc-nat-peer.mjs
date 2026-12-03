@@ -20,20 +20,30 @@ try {
     input.on('line', line => { void (async () => {
       assert.ok(Buffer.byteLength(line) <= 49152); const record = JSON.parse(line);
       if (record.type === 'rtc_candidates') { forwardCandidateUpdate(peer, peer.state.id, record); return; }
+      if (record.type === 'answer_read') {
+        assert.equal(record.id, peer.trickleId);
+        const batch = await peer.addCandidates({ id: record.id, read: true });
+        assert.equal(batch.end, true);
+        emit({ type: 'answer_candidates', ...batch });
+        return;
+      }
       if (!['offer', 'rtc_offer'].includes(record.type)) return;
       phase('answering');
       const address = rtcAddress(); assert.equal(address, process.env.NAT_TEST_SERVER_ADDRESS);
       const options = { address, stunUrl: 'stun:13.0.0.1:3478', valid: () => !ended, closed() {} };
       peer = mode.startsWith('go') ? createForwardPeer({ ...options, id: record.id, authenticate: value => value === token,
         status: value => emit({ type: 'rtc_status', ...value }), connect: socket => socket.on('message', (bytes, binary) => { assert.equal(binary, true); socket.send(bytes); }) })
-        : createRTCBridge({ ...options, serviceOnly: true, connectFiles: channel => {
+        : createRTCBridge({ ...options, serviceOnly: true, answerTrickle: mode === 'browser-late', connectFiles: channel => {
           channel.onMessage.subscribe(bytes => channel.send(bytes)); return { close() { channel.close(); } };
         } });
       const offer = rtcOffer({ type: 'offer', sdp: reflexiveOnly(record.sdp), trickle: record.trickle });
       const answer = await peer.answer(offer, record.trickle ? offer : undefined);
       const sdp = reflexiveOnly(typeof answer === 'string' ? answer : answer.sdp);
-      assert.match(sdp, /11\.0\.0\.2 45000 typ srflx/);
-      emit({ type: mode.startsWith('go') ? 'rtc_answer' : 'answer', id: record.id, sdp, trickleId: peer.trickleId });
+      if (mode === 'browser-late') {
+        assert.equal(answer.answerPending, true);
+        assert.doesNotMatch(sdp, / typ srflx|a=end-of-candidates/);
+      } else assert.match(sdp, /11\.0\.0\.2 45000 typ srflx/);
+      emit({ type: mode.startsWith('go') ? 'rtc_answer' : 'answer', id: record.id, sdp, trickleId: peer.trickleId, answerPending: answer.answerPending });
       phase('waiting-for-data');
     })().catch(error => { emit({ type: 'error', message: error.message }); void close(); }); });
     emit({ type: 'ready' });
@@ -44,7 +54,18 @@ try {
     const page = await browser.newPage();
     page.on('pageerror', error => emit({ type: 'error', message: error.message }));
     await page.exposeFunction('natSignal', value => value.type === 'stage' ? phase(value.stage) : emit(value));
-    input.on('line', line => { const value = JSON.parse(line); if (value.type === 'answer') void page.evaluate(sdp => window.natPeer.setRemoteDescription({ type: 'answer', sdp }), value.sdp).catch(error => emit({ type: 'error', message: error.message })); });
+    input.on('line', line => {
+      const value = JSON.parse(line);
+      void page.evaluate(async record => {
+        if (record.type === 'answer') {
+          await window.natPeer.setRemoteDescription({ type: 'answer', sdp: record.sdp });
+          if (record.answerPending) await window.natSignal({ type: 'answer_read', id: record.trickleId });
+        } else if (record.type === 'answer_candidates') {
+          for (const candidate of record.candidates) await window.natPeer.addIceCandidate({ candidate, sdpMLineIndex: 0 });
+          await window.natPeer.addIceCandidate({ candidate: '', sdpMLineIndex: 0 });
+        }
+      }, value).catch(error => emit({ type: 'error', message: error.message }));
+    });
     const result = await page.evaluate(async blocked => {
       await window.natSignal({ type: 'stage', stage: 'creating-offer' });
       const pc = window.natPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:13.0.0.1:3478' }] });

@@ -1,7 +1,49 @@
 import { test, expect } from '@playwright/test';
+import dgram from 'node:dgram';
+import { once } from 'node:events';
+import { Message, classes, methods, parseMessage } from 'werift';
 import { fixture } from '../fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
+
+test('the browser authenticates on LAN before node STUN finishes and then applies its late answer candidate', async ({ page }) => {
+  const stun = dgram.createSocket('udp4'), pending = new Map();
+  stun.bind(0, '127.0.0.1'); await once(stun, 'listening');
+  stun.on('message', (bytes, from) => {
+    const request = parseMessage(bytes);
+    if (request?.messageClass !== classes.REQUEST || request.messageMethod !== methods.BINDING || pending.size >= 8) return;
+    const response = new Message(methods.BINDING, classes.RESPONSE, request.transactionId)
+      .setAttribute('XOR-MAPPED-ADDRESS', ['127.0.0.2', from.port]).addFingerprint().bytes;
+    pending.set(from.port, () => stun.send(response, from.port, from.address));
+  });
+  const app = await fixture({ webrtc: true, webrtcStunUrl: 'stun:127.0.0.1:' + stun.address().port });
+  try {
+    await page.route('**/trickle-check.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>ICE</title>' }));
+    await page.goto(app.config.origin + '/trickle-check.html');
+    await page.evaluate(async ({ username, password }) => {
+      const login = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) });
+      const settings = await login.json();
+      window.added = [];
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        async addIceCandidate(candidate) {
+          await super.addIceCandidate(candidate);
+          window.added.push(candidate?.candidate);
+        }
+      };
+      const { desktopTransport } = await import('/rtc-transport.js');
+      const transport = window.trickleTransport = await desktopTransport('f'.repeat(32), () => {}, {
+        service: true, probe: true, bootstrap: () => ({ ...settings, rtcStunUrl: '', rtcIceServers: [] }),
+      });
+      await transport.start();
+    }, { username: app.config.username, password: app.config.password });
+    expect(pending.size).toBeGreaterThan(0);
+    for (const respond of pending.values()) respond();
+    await expect.poll(() => page.evaluate(() => window.added)).toEqual(expect.arrayContaining([expect.stringMatching(/127\.0\.0\.2 \d+ typ srflx/), '']));
+  } finally {
+    await page.evaluate(() => window.trickleTransport?.close()).catch(() => {});
+    stun.close(); await app.close();
+  }
+});
 
 for (const rollback of [null, 'reject', 'ignore']) test(rollback ?
   `a live browser downgrades a trickle offer after rollback (${rollback})` :

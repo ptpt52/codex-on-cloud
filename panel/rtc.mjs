@@ -7,18 +7,18 @@ import { createMDNSLookup } from './rtc-mdns.mjs';
 import { guardIceAgent } from './rtc-guard.mjs';
 import { guardSCTP } from './rtc-sctp.mjs';
 import { createRTCWriter } from './rtc-writer.mjs';
-import { createRTCTrickle } from './rtc-trickle.mjs';
+import { createRTCAnswerTrickle, createRTCTrickle } from './rtc-trickle.mjs';
 import { disconnectGrace, RTC_SIGNAL_TIMEOUT, RTC_CONNECT_TIMEOUT } from './public/transport-policy.js';
 export { privateIPv4, rtcOffer, rtcIPv6Address, rtcAddress, rtcBindAddresses } from './rtc-network.mjs';
 
 export const RTC_TIMEOUT = RTC_CONNECT_TIMEOUT;
 const MAX_MESSAGE = 64 * 1024, HIGH_WATER = 256 * 1024;
 
-export function createRTCBridge({ address, ipv6Address, alternateAddress, iceServers = [], remoteHints = [], stunUrl = '', relay, turnCa, vncSocket, valid, closed, performControl, connectTerminal, connectStream, serviceOnly = false, connectFiles }) {
+export function createRTCBridge({ address, ipv6Address, alternateAddress, iceServers = [], remoteHints = [], localHint, answerTrickle = false, stunUrl = '', relay, turnCa, vncSocket, valid, closed, performControl, connectTerminal, connectStream, serviceOnly = false, connectFiles }) {
   const allowed = (host, port) => peerAddress(host, !!ipv6Address, remoteHints) || relayAddress(host, port, relay);
   const { stun, ...ice } = rtcIceConfiguration(stunUrl, iceServers);
   const pc = new RTCPeerConnection({
-    ...ice, iceUseIpv4: true, iceUseIpv6: !!ipv6Address, iceUseTcp: false, turnTlsOptions: turnCa ? { ca: turnCa, rejectUnauthorized: true } : undefined,
+    ...ice, ...(answerTrickle ? { iceStunGatherTimeout: 4 } : {}), iceUseIpv4: true, iceUseIpv6: !!ipv6Address, iceUseTcp: false, turnTlsOptions: turnCa ? { ca: turnCa, rejectUnauthorized: true } : undefined,
     iceInterfaceAddresses: { udp4: address, ...(ipv6Address ? { udp6: ipv6Address } : {}) }, icePortRange: serviceOnly ? [40112, 40143] : [40000, 40015],
     iceFilterStunResponse: (_message, [host, port]) => allowed(host, port),
     iceFilterCandidatePair: pair => allowed(pair.remoteCandidate.host, pair.remoteCandidate.port),
@@ -28,13 +28,13 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
   // arrive, so Chrome's masked addresses use our bounded, multi-record lookup.
   pc.createSctpTransport();
   for (const transport of pc.iceTransports) transport.connection.lookup = createMDNSLookup({ address, alternateAddress, ipv6: !!ipv6Address });
-  let channel, queuedStream, control, health, files, upstream, terminal, trickle, ended = false, closePromise, activated = false, videoReady = false, openVideo;
+  let channel, queuedStream, control, health, files, upstream, terminal, trickle, localTrickle, ended = false, closePromise, activated = false, videoReady = false, openVideo;
   const writer = serviceOnly || connectStream ? createRTCWriter({ valid: () => authorized(), failed: () => { void handle.destroy(); } }) : undefined;
   let timer = setTimeout(() => handle.destroy(), RTC_SIGNAL_TIMEOUT + RTC_TIMEOUT + 2000).unref();
   const handle = {
     get hasControlChannel() { return !!control; },
-    get trickleId() { return trickle?.id; },
-    addCandidates(body) { return trickle?.accept(body) ?? false; },
+    get trickleId() { return trickle?.id || localTrickle?.id; },
+    addCandidates(body) { return body.read ? localTrickle?.read() ?? false : trickle?.accept(body) ?? false; },
     activate() {
       if (ended || !valid()) throw new Error('连接控制权已变化');
       if (activated) return;
@@ -46,7 +46,7 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
     destroy() {
       if (ended) return closePromise;
       ended = true;
-      clearTimeout(timer); grace.close(); trickle?.close();
+      clearTimeout(timer); grace.close(); trickle?.close(); localTrickle?.close();
       control?.close();
       health?.close();
       files?.close();
@@ -63,13 +63,19 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
         guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy(); });
         for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun, alternateAddress });
         if (ended || !valid()) throw new Error('连接控制权已变化');
-        await pc.setLocalDescription(await pc.createAnswer());
-        if (ended || !valid()) throw new Error('连接控制权已变化');
-        if (initialTrickleOffer) {
-          trickle = createRTCTrickle({ peer: pc, offer: initialTrickleOffer, hintedOffer: offer,
-            policy: { ipv6: !!ipv6Address, relay, hints: remoteHints }, authorized });
+        let answer;
+        if (answerTrickle && ice.iceServers.length) {
+          localTrickle = createRTCAnswerTrickle({ peer: pc, hints: localHint, ipv6: !!ipv6Address, authorized });
+          answer = await localTrickle.answer();
+        } else {
+          await pc.setLocalDescription(await pc.createAnswer());
+          answer = pc.localDescription;
         }
-        return { type: 'answer', sdp: pc.localDescription.sdp, ...(trickle ? { trickleId: trickle.id } : {}) };
+        if (ended || !valid()) throw new Error('连接控制权已变化');
+        if (initialTrickleOffer) trickle = createRTCTrickle({ peer: pc, id: localTrickle?.id, offer: initialTrickleOffer,
+          hintedOffer: offer, policy: { ipv6: !!ipv6Address, relay, hints: remoteHints }, authorized });
+        return { type: 'answer', sdp: answer.sdp, ...(trickle || answer.answerPending ? { trickleId: handle.trickleId } : {}),
+          ...(answer.answerPending ? { answerPending: true } : {}) };
       } catch (error) { await handle.destroy(); throw error; }
     },
   };

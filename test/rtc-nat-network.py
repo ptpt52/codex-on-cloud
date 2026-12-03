@@ -52,7 +52,7 @@ run('ip', 'link', 'set', 'lo', 'up')
 # no default route or interface connecting the test to the host or the Internet.
 run('ip', 'addr', 'add', '13.0.0.1/32', 'dev', 'lo')
 run('sysctl', '-qw', 'net.ipv4.ip_forward=1')
-for mode in ['browser', 'go', 'go-late', 'blocked']:
+for mode in ['browser', 'browser-late', 'go', 'go-late', 'blocked']:
     children = []
     capture = None
     try:

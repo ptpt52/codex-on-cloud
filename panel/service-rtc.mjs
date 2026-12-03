@@ -56,7 +56,7 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
   async function negotiate({ token, session, viewer, body, headers, signal }) {
     if (!config.webrtc) throw error(404, '服务端已关闭直连');
     if (stopped || !authorized(token)) throw error(401, '登录已失效');
-    if (!/^[a-f0-9-]{16,64}$/.test(viewer || '') || Object.keys(body).some(key => !['type', 'sdp', 'hints', 'recheck', 'trickle'].includes(key)) || body.recheck !== undefined && body.recheck !== true) throw error(400, '服务协商参数无效');
+    if (!/^[a-f0-9-]{16,64}$/.test(viewer || '') || Object.keys(body).some(key => !['type', 'sdp', 'hints', 'recheck', 'trickle', 'answerTrickle'].includes(key)) || body.recheck !== undefined && body.recheck !== true) throw error(400, '服务协商参数无效');
     let hints, initialOffer, offer;
     let ice;
     try {
@@ -93,7 +93,7 @@ export function createServiceRTC({ config, authorized, port, connectFiles, helpe
     signal.addEventListener('abort', () => { void entry.close(); }, { once: true });
     try {
       const binds = rtcBindAddresses(config, hints.server, { offer });
-      entry.peer = createRTCBridge({ ...binds, remoteHints: [hints.browser], iceServers: ice?.iceServers || [], stunUrl: config.webrtcStunUrl, relay: ice?.relay, turnCa: config.selfhostCaBundle, serviceOnly: true, valid, closed: () => { void entry.close(); },
+      entry.peer = createRTCBridge({ ...binds, remoteHints: [hints.browser], localHint: hints.server, answerTrickle: body.answerTrickle === true, iceServers: ice?.iceServers || [], stunUrl: config.webrtcStunUrl, relay: ice?.relay, turnCa: config.selfhostCaBundle, serviceOnly: true, valid, closed: () => { void entry.close(); },
         ...(connectFiles ? { connectFiles: (channel, live, fail) => { if (entry.candidate) { void entry.close(); return; } return connectFiles(channel, live, headers, controller.signal, fail); } } : {}),
         performControl: async (action, value, live) => {
           if (!valid() || !live()) throw error(401, '登录或服务连接已失效');

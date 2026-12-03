@@ -148,7 +148,7 @@ export function rtcCandidate(candidate, { ipv6 = false, relay, hints = [] } = {}
 // At most eight candidates, reserving room for both address families.
 export function rtcOffer(body, policy = {}) {
   if (body.type !== 'offer' || typeof body.sdp !== 'string' || Buffer.byteLength(body.sdp) > 32768 || /\0/.test(body.sdp) ||
-      body.trickle !== undefined && body.trickle !== true) throw new Error('连接协商内容无效');
+      body.trickle !== undefined && body.trickle !== true || body.answerTrickle !== undefined && body.answerTrickle !== true) throw new Error('连接协商内容无效');
   const trickle = body.trickle === true, limit = trickle ? RTC_INITIAL_TRICKLE_CANDIDATES : RTC_REMOTE_CANDIDATES;
   const lines = body.sdp.split(/\r?\n/);
   const media = lines.filter(line => line.startsWith('m='));

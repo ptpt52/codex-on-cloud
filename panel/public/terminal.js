@@ -620,7 +620,7 @@ window.addEventListener('message', event => {
     if (value.frame !== frame) return;
     networkDebug = value.networkDebug === true;
     if (value.rtc && typeof value.rtc.webrtc === 'boolean' && typeof value.rtc.rtcStunUrl === 'string' && value.rtc.rtcStunUrl.length <= 256) {
-      try { rtcConfig = { webrtc: value.rtc.webrtc, rtcTrickle: value.rtc.rtcTrickle === 1 ? 1 : 0, rtcStunUrl: value.rtc.rtcStunUrl, rtcIceServers: rtcIceServers(value.rtc), rtcIceExpiresAt: value.rtc.rtcIceExpiresAt, hints: rtcHints(value.rtc.hints) }; } catch {}
+      try { rtcConfig = { webrtc: value.rtc.webrtc, rtcTrickle: value.rtc.rtcTrickle === 1 ? 1 : 0, rtcAnswerTrickle: value.rtc.rtcAnswerTrickle === 1 ? 1 : 0, rtcStunUrl: value.rtc.rtcStunUrl, rtcIceServers: rtcIceServers(value.rtc), rtcIceExpiresAt: value.rtc.rtcIceExpiresAt, hints: rtcHints(value.rtc.hints) }; } catch {}
     }
     const wasStandby = standby; standby = value.standby === true;
     blocked = standby || value.blocked !== false; busy = standby || value.busy === true;

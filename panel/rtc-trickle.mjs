@@ -7,7 +7,9 @@ export const RTC_TRICKLE_BODY_LIMIT = 8192;
 const CANDIDATE_LENGTH_LIMIT = 512, UPDATE_LIMIT = 4, WINDOW_MS = 8000, INCOMING_CHECK_GRACE_MS = 1500;
 
 export function rtcTrickleRequest(body) {
-  if (Object.keys(body).length !== 3 || typeof body.id !== 'string' || body.id.length !== 32 || !/^[a-f0-9]+$/.test(body.id) ||
+  const validId = typeof body.id === 'string' && body.id.length === 32 && /^[a-f0-9]{32}$/.test(body.id);
+  if (validId && Object.keys(body).length === 2 && body.read === true) return body;
+  if (Object.keys(body).length !== 3 || !validId ||
       typeof body.end !== 'boolean' || !Array.isArray(body.candidates) || body.candidates.length > RTC_REMOTE_CANDIDATES ||
       !body.end && !body.candidates.length || body.candidates.some(value => typeof value !== 'string' ||
         value.length > CANDIDATE_LENGTH_LIMIT || value.length <= 10 || !value.startsWith('candidate:') || /[^ -~]/.test(value))) {
@@ -17,6 +19,55 @@ export function rtcTrickleRequest(body) {
 }
 
 const candidateLines = sdp => sdp.split(/\r?\n/).filter(line => line.startsWith('a=candidate:'));
+
+// The authenticated browser can read a final snapshot independently of its
+// upload batches. Keep at most one outstanding reader and one retry per peer.
+export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('hex'), hints, ipv6, authorized }) {
+  const transport = peer.iceTransports[0];
+  const done = Promise.withResolvers();
+  const deadline = performance.now() + WINDOW_MS;
+  const timer = setTimeout(done.resolve, 5500).unref();
+  const expanded = sdp => candidateLines(withHintCandidates({ sdp }, hints, { ipv6 }).sdp);
+  let initial, snapshot, reading = false, reads = 0, closed = false;
+  return {
+    id,
+    async answer() {
+      // In the pinned werift the public gatherer starts synchronously. Applying
+      // the answer while it is gathering starts ICE/DTLS on the first pair.
+      const first = Promise.withResolvers();
+      const listener = transport.onIceCandidate.subscribe(first.resolve);
+      const headStart = setTimeout(first.resolve, 80).unref();
+      try {
+        const gathering = peer.gatherCandidates();
+        void gathering.then(done.resolve, done.resolve);
+        await Promise.race([first.promise, done.promise]);
+      } finally { clearTimeout(headStart); listener.unSubscribe(); }
+      if (closed || !authorized()) throw Error('连接已关闭');
+      await peer.setLocalDescription(await peer.createAnswer());
+      const description = peer.localDescription;
+      if (closed || !authorized()) throw Error('连接已关闭');
+      if (transport.gatheringState === 'complete') return description;
+      initial = new Set(expanded(description.sdp));
+      return { ...description, answerPending: true };
+    },
+    async read() {
+      if (!initial || closed || !authorized() || reading || reads >= 2 || performance.now() >= deadline) return false;
+      reading = true; reads++;
+      try {
+        await done.promise;
+        if (closed || !authorized() || performance.now() >= deadline) return false;
+        if (!snapshot) {
+          const sdp = transport.getLocalCandidates().slice(0, RTC_REMOTE_CANDIDATES).map(({ candidate }) =>
+            'a=candidate:' + candidate.replace(/^candidate:/, '')).join('\r\n');
+          const candidates = expanded(sdp).filter(line => !initial.has(line) && line.length <= CANDIDATE_LENGTH_LIMIT + 2);
+          snapshot = { candidates: candidates.map(line => line.slice(2)), end: true };
+        }
+        return snapshot;
+      } finally { reading = false; }
+    },
+    close() { closed = true; clearTimeout(timer); done.resolve(); },
+  };
+}
 
 function checkedCandidate(value, policy, ufrag) {
   const fields = value.slice(10).trim().split(/ +/);
@@ -37,8 +88,7 @@ function checkedCandidate(value, policy, ufrag) {
 
 // The offer and its authenticated peer own this window. Each candidate is
 // attached to the already applied m-line and ufrag of this negotiation.
-export function createRTCTrickle({ peer, offer, hintedOffer, policy, authorized }) {
-  const id = randomBytes(16).toString('hex');
+export function createRTCTrickle({ peer, offer, hintedOffer, policy, authorized, id = randomBytes(16).toString('hex') }) {
   const ice = peer.iceTransports[0].connection, ufrag = ice.remoteUsername;
   const lines = new Set(candidateLines(hintedOffer.sdp));
   const seen = new Set([...lines].map(line => rtcCandidate(line.slice(2), policy)?.key).filter(Boolean));

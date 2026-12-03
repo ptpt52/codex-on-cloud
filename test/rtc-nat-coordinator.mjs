@@ -7,16 +7,16 @@ import { Message, methods, classes, parseMessage } from 'werift';
 
 const [mode, serverPid, clientPid, binary] = process.argv.slice(2), children = [];
 const stun = dgram.createSocket('udp4'); let requests = 0;
-let firstClientProbe;
+let firstDelayedProbe;
 stun.on('message', (bytes, peer) => {
   if (++requests > 128 || bytes.length > 2048) return;
   const request = parseMessage(bytes);
   if (request?.messageClass !== classes.REQUEST || request.messageMethod !== methods.BINDING) return;
   const response = new Message(methods.BINDING, classes.RESPONSE, request.transactionId)
     .setAttribute('XOR-MAPPED-ADDRESS', [peer.address, peer.port]).addFingerprint();
-  if (mode === 'go-late' && peer.address === '12.0.0.2') {
-    firstClientProbe ??= performance.now();
-    const delay = 2000 - (performance.now() - firstClientProbe);
+  if ((mode === 'go-late' && peer.address === '12.0.0.2') || (mode === 'browser-late' && peer.address === '11.0.0.2')) {
+    firstDelayedProbe ??= performance.now();
+    const delay = 2000 - (performance.now() - firstDelayedProbe);
     if (delay > 0) { setTimeout(() => stun.send(response.bytes, peer.port, peer.address), delay).unref(); return; }
   }
   stun.send(response.bytes, peer.port, peer.address);
@@ -57,19 +57,20 @@ try {
       } else if (value.type === 'rtc_candidates') {
         mappedUpdate ||= value.candidates.some(line => line.includes('12.0.0.2 45100 typ srflx'));
         server.write(value);
-      }
+      } else if (value.type === 'answer_read') server.write(value);
       else if (value.type === 'done') { clearTimeout(timer); resolve(value); }
       else if (value.type === 'error') fail(Error(value.message));
     });
     server.listeners.add(value => {
       if (['answer', 'rtc_answer'].includes(value.type)) answers++;
-      if (['answer', 'rtc_answer', 'rtc_status'].includes(value.type)) client.write(value);
+      if (value.type === 'answer_candidates') mappedUpdate ||= value.candidates.some(line => line.includes('11.0.0.2 45000 typ srflx'));
+      if (['answer', 'rtc_answer', 'rtc_status', 'answer_candidates'].includes(value.type)) client.write(value);
       else if (value.type === 'error') fail(Error(value.message));
     });
     for (const peer of [server, client]) peer.child.once('exit', code => { if (code) fail(Error(`worker exited ${code}: ${peer.error()}`)); });
   });
   assert.ok(requests >= 2); assert.equal(offers, 1); assert.equal(answers, 1);
-  assert.equal(mappedUpdate, mode === 'go-late');
+  assert.equal(mappedUpdate, mode.endsWith('-late'));
   assert.equal(result.blocked === true, mode === 'blocked');
   if (mode !== 'blocked') assert.equal(result.bytes, 262144);
   console.log(`✓ actual isolated Linux SNAT: ${mode}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries`);

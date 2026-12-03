@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import dgram from 'node:dgram';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isStunMessage, RTCPeerConnection } from 'werift';
 import { rtcOffer } from '../panel/rtc-network.mjs';
@@ -12,6 +13,29 @@ const offer = sdp => ({ type: 'offer', sdp });
 const noCandidates = sdp => sdp.split(/\r?\n/).filter(line => !line.startsWith('a=candidate:')).join('\r\n');
 const empty = { end: true, candidates: [] };
 const post = (app, path, body, headers) => app.request(path, { method: 'POST', body, headers });
+
+test('only the authenticated viewer can read late node candidates while its peer is live', async t => {
+  const stun = dgram.createSocket('udp4');
+  stun.bind(0, '127.0.0.1'); await once(stun, 'listening'); t.after(() => stun.close());
+  const app = await fixture({ webrtc: true, webrtcStunUrl: 'stun:127.0.0.1:' + stun.address().port });
+  t.after(() => app.close());
+  await app.login(); await app.claim();
+  const { peer } = createPeer(t, false);
+  await peer.setLocalDescription(await peer.createOffer());
+  const reply = await post(app, '/api/desktop/rtc', { ...offer(peer.localDescription.sdp), answerTrickle: true });
+  assert.equal(reply.status, 200);
+  const answer = await reply.json(), read = { id: answer.trickleId, read: true }, path = '/api/desktop/rtc/candidates';
+  assert.equal(answer.answerPending, true);
+  assert.doesNotMatch(answer.sdp, /^a=end-of-candidates/m);
+  assert.equal((await post(app, path, read, { 'x-csrf-token': 'other' })).status, 403);
+  assert.equal((await post(app, '/api/service/rtc/candidates', read)).status, 409);
+  const pending = post(app, path, read);
+  const duplicate = post(app, path, read);
+  // Only one request can wait. Revocation immediately releases the other.
+  assert.equal((await Promise.race([pending, duplicate])).status, 409);
+  await app.claim('22222222-2222-4222-8222-222222222222');
+  for (const response of await Promise.all([pending, duplicate])) assert.equal(response.status, 409);
+});
 
 function createPeer(t, service) {
   const peer = new RTCPeerConnection({ iceServers: [], iceUseIpv4: true, iceUseIpv6: false, iceUseTcp: false,
