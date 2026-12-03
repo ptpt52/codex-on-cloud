@@ -28,7 +28,7 @@ export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('he
   const deadline = performance.now() + WINDOW_MS;
   const timer = setTimeout(done.resolve, 5500).unref();
   const expanded = sdp => candidateLines(withHintCandidates({ sdp }, hints, { ipv6 }).sdp);
-  let initial, snapshot, reading = false, reads = 0, closed = false;
+  let initial, remaining, snapshot, reading = false, reads = 0, closed = false;
   return {
     id,
     async answer() {
@@ -48,6 +48,7 @@ export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('he
       if (closed || !authorized()) throw Error('连接已关闭');
       if (transport.gatheringState === 'complete') return description;
       initial = new Set(expanded(description.sdp));
+      remaining = Math.max(0, RTC_REMOTE_CANDIDATES - candidateLines(description.sdp).length);
       return { ...description, answerPending: true };
     },
     async read() {
@@ -57,9 +58,12 @@ export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('he
         await done.promise;
         if (closed || !authorized() || performance.now() >= deadline) return false;
         if (!snapshot) {
-          const sdp = transport.getLocalCandidates().slice(0, RTC_REMOTE_CANDIDATES).map(({ candidate }) =>
-            'a=candidate:' + candidate.replace(/^candidate:/, '')).join('\r\n');
-          const candidates = expanded(sdp).filter(line => !initial.has(line) && line.length <= CANDIDATE_LENGTH_LIMIT + 2);
+          const late = transport.getLocalCandidates().slice(0, RTC_REMOTE_CANDIDATES).map(({ candidate }) =>
+            'a=candidate:' + candidate.replace(/^candidate:/, '')).filter(line => !initial.has(line) && line.length <= CANDIDATE_LENGTH_LIMIT + 2);
+          // Carry already advertised hints into expansion so both descriptions
+          // share one budget even when the second interface gathered later.
+          const all = [...initial, ...Array.from(new Set(late)).slice(0, remaining)];
+          const candidates = expanded(all.join('\r\n')).filter(line => !initial.has(line));
           snapshot = { candidates: candidates.map(line => line.slice(2)), end: true };
         }
         return snapshot;

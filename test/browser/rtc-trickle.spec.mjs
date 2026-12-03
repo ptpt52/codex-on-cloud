@@ -6,7 +6,8 @@ import { fixture } from '../fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
-test('the browser authenticates on LAN before node STUN finishes and then applies its late answer candidate', async ({ page }) => {
+for (const mixed of [false, true]) test(mixed ? 'an unsupported late candidate cannot discard the next usable address' :
+  'the browser authenticates on LAN before node STUN finishes and then applies its late answer candidate', async ({ page }) => {
   const stun = dgram.createSocket('udp4'), pending = new Map();
   stun.bind(0, '127.0.0.1'); await once(stun, 'listening');
   stun.on('message', (bytes, from) => {
@@ -18,6 +19,12 @@ test('the browser authenticates on LAN before node STUN finishes and then applie
   });
   const app = await fixture({ webrtc: true, webrtcStunUrl: 'stun:127.0.0.1:' + stun.address().port });
   try {
+    if (mixed) await page.route('**/api/service/rtc/candidates', async route => {
+      if (!route.request().postDataJSON().read) return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      json.candidates.unshift('candidate:unsupported 1 unknown 123 127.0.0.2 40000 typ host');
+      await route.fulfill({ response, json });
+    });
     await page.route('**/trickle-check.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>ICE</title>' }));
     await page.goto(app.config.origin + '/trickle-check.html');
     await page.evaluate(async ({ username, password }) => {
@@ -26,6 +33,7 @@ test('the browser authenticates on LAN before node STUN finishes and then applie
       window.added = [];
       window.RTCPeerConnection = class extends RTCPeerConnection {
         async addIceCandidate(candidate) {
+          if (candidate.candidate.startsWith('candidate:unsupported')) throw new DOMException('unsupported candidate', 'OperationError');
           await super.addIceCandidate(candidate);
           window.added.push(candidate?.candidate);
         }

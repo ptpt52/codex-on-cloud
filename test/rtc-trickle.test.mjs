@@ -5,7 +5,7 @@ import dgram from 'node:dgram';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isStunMessage, RTCPeerConnection } from 'werift';
 import { rtcOffer } from '../panel/rtc-network.mjs';
-import { createRTCTrickle, rtcTrickleRequest } from '../panel/rtc-trickle.mjs';
+import { createRTCAnswerTrickle, createRTCTrickle, rtcTrickleRequest } from '../panel/rtc-trickle.mjs';
 import { fixture } from './fixture.mjs';
 
 const candidate = (host, port = 47000, extra = '') => `candidate:k1 1 udp 123 ${host} ${port} typ host${extra}`;
@@ -13,6 +13,24 @@ const offer = sdp => ({ type: 'offer', sdp });
 const noCandidates = sdp => sdp.split(/\r?\n/).filter(line => !line.startsWith('a=candidate:')).join('\r\n');
 const empty = { end: true, candidates: [] };
 const post = (app, path, body, headers) => app.request(path, { method: 'POST', body, headers });
+
+test('answer retries replay a bounded snapshot and keep address hints within the initial generation budget', async t => {
+  const done = Promise.withResolvers(), first = candidate('10.0.0.1');
+  let locals = [candidate('10.0.0.2', 47001), first];
+  const transport = { gatheringState: 'gathering', getLocalCandidates: () => locals.map(candidate => ({ candidate })),
+    onIceCandidate: { subscribe(callback) { queueMicrotask(callback); return { unSubscribe() {} }; } } };
+  const peer = { iceTransports: [transport], gatherCandidates: () => done.promise, createAnswer() {}, setLocalDescription() {},
+    localDescription: { type: 'answer', sdp: 'a=' + first } };
+  const window = createRTCAnswerTrickle({ peer, authorized: () => true, hints: ['10.0.1.1', '10.0.1.2', '10.0.1.3', '10.0.1.4'] });
+  t.after(() => window.close());
+  assert.equal((await window.answer()).answerPending, true);
+  done.resolve();
+  const batch = await window.read();
+  assert.deepEqual(batch, { candidates: [locals[0]], end: true });
+  locals = [candidate('10.0.0.3')];
+  assert.deepEqual(await window.read(), batch);
+  assert.equal(await window.read(), false);
+});
 
 test('only the authenticated viewer can read late node candidates while its peer is live', async t => {
   const stun = dgram.createSocket('udp4');

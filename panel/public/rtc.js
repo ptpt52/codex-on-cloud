@@ -24,7 +24,12 @@ async function receiveAnswerCandidates(peer, read, signal) {
   for (const candidate of result.candidates) {
     if (signal.aborted) return;
     if (typeof candidate !== 'string' || candidate.length > 512 || !candidate.startsWith('candidate:') || /[^ -~]/.test(candidate)) continue;
-    await native.wait(() => peer.addIceCandidate({ candidate, sdpMLineIndex: 0 }), signal);
+    try { await native.wait(() => peer.addIceCandidate({ candidate, sdpMLineIndex: 0 }), signal); }
+    catch (error) {
+      // Some browsers reject an individual unsupported candidate. Other
+      // address families in the same authenticated batch can still work.
+      if (error.name !== 'OperationError' || signal.aborted) throw error;
+    }
   }
   if (!signal.aborted) await native.wait(() => peer.addIceCandidate({ candidate: '', sdpMLineIndex: 0 }), signal);
 }
