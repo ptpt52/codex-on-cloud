@@ -15,6 +15,7 @@ async function receiveAnswerCandidates(peer, read, signal) {
   for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
     try {
       const response = await read();
+      if (attempt === 0 && [408, 502, 503, 504].includes(response.status)) continue;
       if (!response.ok) return;
       result = await response.json();
       break;

@@ -24,11 +24,12 @@ test('answer retries replay a bounded snapshot and keep address hints within the
   const window = createRTCAnswerTrickle({ peer, authorized: () => true, hints: ['10.0.1.1', '10.0.1.2', '10.0.1.3', '10.0.1.4'] });
   t.after(() => window.close());
   assert.equal((await window.answer()).answerPending, true);
+  const original = window.read(), retry = window.read();
   done.resolve();
-  const batch = await window.read();
+  const batch = await original;
   assert.deepEqual(batch, { candidates: [locals[0]], end: true });
   locals = [candidate('10.0.0.3')];
-  assert.deepEqual(await window.read(), batch);
+  assert.deepEqual(await retry, batch);
   assert.equal(await window.read(), false);
 });
 
@@ -49,10 +50,12 @@ test('only the authenticated viewer can read late node candidates while its peer
   assert.equal((await post(app, '/api/service/rtc/candidates', read)).status, 409);
   const pending = post(app, path, read);
   const duplicate = post(app, path, read);
-  // Only one request can wait. Revocation immediately releases the other.
-  assert.equal((await Promise.race([pending, duplicate])).status, 409);
+  // A proxy can retain the first request while its retry is already in flight.
+  // Only two may wait and revocation must release both.
+  const third = post(app, path, read);
+  assert.equal((await Promise.race([pending, duplicate, third])).status, 409);
   await app.claim('22222222-2222-4222-8222-222222222222');
-  for (const response of await Promise.all([pending, duplicate])) assert.equal(response.status, 409);
+  for (const response of await Promise.all([pending, duplicate, third])) assert.equal(response.status, 409);
 });
 
 function createPeer(t, service) {

@@ -6,8 +6,12 @@ import { fixture } from '../fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
 
-for (const mixed of [false, true]) test(mixed ? 'an unsupported late candidate cannot discard the next usable address' :
-  'the browser authenticates on LAN before node STUN finishes and then applies its late answer candidate', async ({ page }) => {
+const answerCases = {
+  normal: 'the browser authenticates on LAN before node STUN finishes and then applies its late answer candidate',
+  mixed: 'an unsupported late candidate cannot discard the next usable address',
+  retry: 'a lost proxy response can be retried while the original answer read is still pending',
+};
+for (const [scenario, title] of Object.entries(answerCases)) test(title, async ({ page }) => {
   const stun = dgram.createSocket('udp4'), pending = new Map();
   stun.bind(0, '127.0.0.1'); await once(stun, 'listening');
   stun.on('message', (bytes, from) => {
@@ -18,11 +22,17 @@ for (const mixed of [false, true]) test(mixed ? 'an unsupported late candidate c
     pending.set(from.port, () => stun.send(response, from.port, from.address));
   });
   const app = await fixture({ webrtc: true, webrtcStunUrl: 'stun:127.0.0.1:' + stun.address().port });
+  let reads = 0, held;
   try {
-    if (mixed) await page.route('**/api/service/rtc/candidates', async route => {
+    if (scenario !== 'normal') await page.route('**/api/service/rtc/candidates', async route => {
       if (!route.request().postDataJSON().read) return route.continue();
+      reads++;
+      if (scenario === 'retry' && reads === 1) {
+        held = route.fetch();
+        return route.fulfill({ status: 504, body: '' });
+      }
       const response = await route.fetch(), json = await response.json();
-      json.candidates.unshift('candidate:unsupported 1 unknown 123 127.0.0.2 40000 typ host');
+      if (scenario === 'mixed') json.candidates.unshift('candidate:unsupported 1 unknown 123 127.0.0.2 40000 typ host');
       await route.fulfill({ response, json });
     });
     await page.route('**/trickle-check.html', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>ICE</title>' }));
@@ -45,8 +55,10 @@ for (const mixed of [false, true]) test(mixed ? 'an unsupported late candidate c
       await transport.start();
     }, { username: app.config.username, password: app.config.password });
     expect(pending.size).toBeGreaterThan(0);
+    if (scenario === 'retry') await expect.poll(() => reads).toBe(2);
     for (const respond of pending.values()) respond();
     await expect.poll(() => page.evaluate(() => window.added)).toEqual(expect.arrayContaining([expect.stringMatching(/127\.0\.0\.2 \d+ typ srflx/), '']));
+    if (held) expect((await held).status()).toBe(200);
   } finally {
     await page.evaluate(() => window.trickleTransport?.close()).catch(() => {});
     stun.close(); await app.close();
