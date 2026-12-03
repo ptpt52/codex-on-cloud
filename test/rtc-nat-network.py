@@ -54,7 +54,7 @@ run('ip', 'link', 'set', 'lo', 'up')
 run('ip', 'addr', 'add', '13.0.0.1/32', 'dev', 'lo')
 run('ip', 'addr', 'add', '13.0.0.2/32', 'dev', 'lo')
 run('sysctl', '-qw', 'net.ipv4.ip_forward=1')
-for mode in ['browser', 'browser-late', 'go', 'go-late', 'blocked']:
+for mode in ['browser', 'browser-late', 'go', 'go-late', 'blocked', 'tcp-pilot']:
     children = []
     capture = None
     try:
@@ -72,13 +72,24 @@ for mode in ['browser', 'browser-late', 'go', 'go-late', 'blocked']:
             inside(gateway, 'ip', 'route', 'add', 'default', 'via', f'{public}.0.0.1')
             inside(client, 'ip', 'route', 'add', 'default', 'via', f'{network}.1')
             inside(gateway, 'sysctl', '-qw', 'net.ipv4.ip_forward=1')
-            outgoing = 'iifname "lan" accept' if mode != 'blocked' else 'iifname "lan" ip daddr 13.0.0.1 accept'
+            outgoing = 'iifname "lan" accept' if mode not in ['blocked', 'tcp-pilot'] else 'iifname "lan" ip daddr 13.0.0.1 accept'
             alternate = (f'oifname "wan" ip daddr 13.0.0.2 meta l4proto udp snat to {public}.0.0.2:{port + 1};'
                          if mode == 'go-late' else '')
+            tcp_ingress, tcp_egress = '', ''
+            if mode == 'tcp-pilot':
+                # This private lab has an explicitly reachable TCP entry on A.
+                # Keep the same peer-to-peer UDP block as the negative control.
+                if letter == 'a':
+                    tcp_ingress = 'chain pre { type nat hook prerouting priority -100; iifname "wan" tcp dport 40200 dnat to 10.0.1.2:40200; }'
+                    outgoing += '; iifname "wan" ip daddr 10.0.1.2 tcp dport 40200 accept'
+                else:
+                    outgoing += '; iifname "lan" tcp dport 40200 accept'
+                    tcp_egress = 'oifname "wan" tcp dport 40200 snat to 12.0.0.2;'
             # Drop unsolicited WAN input before conntrack confirms it as a
             # gateway-local flow occupying the fixed external port.
             inside(gateway, 'nft', '-f', '/dev/stdin', input=f'''table ip nat {{
- chain post {{ type nat hook postrouting priority 100; {alternate} oifname "wan" meta l4proto udp snat to {public}.0.0.2:{port}; }}
+ {tcp_ingress}
+ chain post {{ type nat hook postrouting priority 100; {alternate} {tcp_egress} oifname "wan" meta l4proto udp snat to {public}.0.0.2:{port}; }}
 }}
 table inet filter {{
  chain input {{ type filter hook input priority 0; policy drop; ct state established,related accept; iifname "lo" accept; }}

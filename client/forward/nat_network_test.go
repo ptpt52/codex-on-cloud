@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/pion/webrtc/v4"
 )
 
 // Invoked only by test:rtc:nat inside a private LAN behind kernel SNAT.
@@ -44,9 +45,37 @@ func TestNATPeerWorker(t *testing.T) {
 	if mode == "go-late" {
 		config.Trickle = 1
 	}
+	started := time.Now()
+	timing := map[string]int64{}
+	mark := func(name string) {
+		if _, ok := timing[name]; !ok {
+			timing[name] = time.Since(started).Milliseconds()
+		}
+	}
+	observe := func() {
+		manager.mu.Lock()
+		p := manager.peer
+		manager.mu.Unlock()
+		if p == nil {
+			return
+		}
+		switch p.pc.ICEConnectionState() {
+		case webrtc.ICEConnectionStateConnected, webrtc.ICEConnectionStateCompleted:
+			mark("ice")
+		}
+		if sctp := p.pc.SCTP(); sctp != nil {
+			if transport := sctp.Transport(); transport != nil && transport.State() == webrtc.DTLSTransportStateConnected {
+				mark("dtls")
+			}
+			if sctp.State() == webrtc.SCTPTransportStateConnected {
+				mark("sctp")
+			}
+		}
+	}
 	manager.accept(config)
 	var stream *directChannel
 	for stream == nil && ctx.Err() == nil {
+		observe()
 		stream = manager.Open(ctx)
 		if stream == nil {
 			time.Sleep(20 * time.Millisecond)
@@ -56,6 +85,7 @@ func TestNATPeerWorker(t *testing.T) {
 		t.Fatal("Go helper could not open an authenticated NAT data channel")
 	}
 	defer stream.Close()
+	observe()
 	stream.SetReadDeadline(time.Now().Add(5 * time.Second))
 	stream.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if err := stream.WriteMessage(websocket.TextMessage, []byte(`{"type":"open"}`)); err != nil {
@@ -70,6 +100,9 @@ func TestNATPeerWorker(t *testing.T) {
 		if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(result, payload) {
 			t.Fatal("NAT data round trip failed", err)
 		}
+		if i == 0 {
+			mark("firstEcho")
+		}
 	}
 	manager.mu.Lock()
 	label := manager.lastStatus
@@ -77,7 +110,7 @@ func TestNATPeerWorker(t *testing.T) {
 	if label != "directIPv4nat" {
 		t.Fatalf("NAT path was not classified correctly: %s", label)
 	}
-	if err := write(map[string]any{"type": "done", "bytes": 262144}); err != nil {
+	if err := write(map[string]any{"type": "done", "bytes": 262144, "timing": timing}); err != nil {
 		t.Fatal(err)
 	}
 }

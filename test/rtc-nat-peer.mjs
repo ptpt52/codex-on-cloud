@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
+import { RTCPeerConnection } from 'werift';
 import { createRTCBridge } from '../panel/rtc.mjs';
 import { createForwardPeer, forwardCandidateUpdate } from '../panel/forward-rtc.mjs';
 import { rtcOffer, rtcAddress } from '../panel/rtc-network.mjs';
@@ -8,6 +9,8 @@ import { rtcOffer, rtcAddress } from '../panel/rtc-network.mjs';
 const [role, mode] = process.argv.slice(2), emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const input = createInterface({ input: process.stdin }), token = 't'.repeat(43);
 const reflexiveOnly = sdp => sdp.split(/\r?\n/).filter(line => !line.startsWith('a=candidate:') || / typ srflx(?: |$)/.test(line)).join('\r\n');
+const tcpOnly = (sdp, passive = false) => sdp.split(/\r?\n/).filter(line => !line.startsWith('a=candidate:') ||
+  / tcp /i.test(line) && (!passive || line.includes('tcptype passive'))).join('\r\n');
 let peer, browser, ended = false;
 let stage = 'startup';
 const phase = value => { stage = value; emit({ type: 'stage', stage }); };
@@ -30,6 +33,24 @@ try {
       if (!['offer', 'rtc_offer'].includes(record.type)) return;
       phase('answering');
       const address = rtcAddress(); assert.equal(address, process.env.NAT_TEST_SERVER_ADDRESS);
+      if (mode === 'tcp-pilot') {
+        // Library interop in an isolated namespace. The panel's UDP ingress
+        // guard and normal signaling policy deliberately do not admit TCP.
+        const pc = new RTCPeerConnection({ iceServers: [], iceUseIpv4: true, iceUseIpv6: false, iceUseTcp: true,
+          iceTcpPassive: true, iceInterfaceAddresses: { udp4: address }, icePortRange: [40200, 40201] });
+        peer = { destroy: () => pc.close() };
+        pc.createSctpTransport();
+        for (const transport of pc.iceTransports) transport.connection.stunServer = undefined;
+        pc.onDataChannel.subscribe(channel => channel.onMessage.subscribe(bytes => channel.send(bytes)));
+        await pc.setRemoteDescription({ type: 'offer', sdp: tcpOnly(record.sdp).split(/\r?\n/).filter(line => line !== 'a=end-of-candidates').join('\r\n') });
+        await pc.setLocalDescription(await pc.createAnswer());
+        const answer = tcpOnly(pc.localDescription.sdp, true);
+        assert.ok(answer.includes(' ' + address + ' 40200 typ host tcptype passive'));
+        // Substitute only the exact ingress published by this fixture's DNAT.
+        emit({ type: 'answer', sdp: answer.replaceAll(' ' + address + ' 40200 typ host', ' 11.0.0.2 40200 typ host') });
+        phase('waiting-for-data');
+        return;
+      }
       const options = { address, stunUrl: 'stun:13.0.0.1:3478', valid: () => !ended, closed() {} };
       peer = mode.startsWith('go') ? createForwardPeer({ ...options, id: record.id, authenticate: value => value === token,
         status: value => emit({ type: 'rtc_status', ...value }), connect: socket => socket.on('message', (bytes, binary) => { assert.equal(binary, true); socket.send(bytes); }) })
@@ -66,10 +87,19 @@ try {
         }
       }, value).catch(error => emit({ type: 'error', message: error.message }));
     });
-    const result = await page.evaluate(async blocked => {
+    const result = await page.evaluate(async mode => {
+      const blocked = mode === 'blocked';
+      const started = performance.now(), timing = {};
+      const mark = name => { timing[name] ??= Math.round(performance.now() - started); };
       await window.natSignal({ type: 'stage', stage: 'creating-offer' });
       const pc = window.natPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:13.0.0.1:3478' }] });
       const channel = pc.createDataChannel('codex-files', { protocol: 'files-v1', ordered: true }); channel.binaryType = 'arraybuffer';
+      const observe = () => {
+        if (['connected', 'completed'].includes(pc.iceConnectionState)) mark('ice');
+        if (pc.sctp?.transport?.state === 'connected') mark('dtls');
+        if (pc.sctp?.state === 'connected') mark('sctp');
+      };
+      pc.addEventListener('iceconnectionstatechange', observe);
       let total = 0;
       const done = new Promise((resolve, reject) => {
         const timer = setTimeout(async () => {
@@ -77,14 +107,17 @@ try {
           const stats = [...(await pc.getStats()).values()].filter(row => ['candidate-pair', 'local-candidate', 'remote-candidate'].includes(row.type));
           reject(Error(`NAT channel timeout: ICE ${pc.iceConnectionState}; ${JSON.stringify(stats)}`));
         }, blocked ? 5000 : 15000);
-        channel.onopen = () => { if (blocked) { clearTimeout(timer); reject(Error('Blocked UDP unexpectedly connected')); } else channel.send(new Uint8Array(4096).fill(37)); };
+        channel.onopen = () => { observe(); if (blocked) { clearTimeout(timer); reject(Error('Blocked UDP unexpectedly connected')); } else channel.send(new Uint8Array(4096).fill(37)); };
         channel.onmessage = event => {
           const bytes = new Uint8Array(event.data); if (bytes.length !== 4096 || !bytes.every(value => value === 37)) { clearTimeout(timer); reject(Error('Corrupted NAT data')); return; }
+          observe(); mark('firstEcho');
           total += bytes.length;
-          if (total === 262144) { clearTimeout(timer); resolve({ bytes: total }); } else channel.send(bytes);
+          if (total === 262144) { clearTimeout(timer); resolve({ bytes: total, timing }); } else channel.send(bytes);
         };
       });
       await pc.setLocalDescription(await pc.createOffer());
+      pc.sctp?.addEventListener('statechange', observe);
+      pc.sctp?.transport?.addEventListener('statechange', observe);
       await window.natSignal({ type: 'stage', stage: 'gathering-candidates' });
       await new Promise(resolve => { if (pc.iceGatheringState === 'complete') resolve(); else { const timer = setTimeout(resolve, 2000); pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); } }; } });
       if (!pc.localDescription.sdp.includes('12.0.0.2 45100 typ srflx')) throw Error('Browser STUN mapping missing');
@@ -94,10 +127,12 @@ try {
       if (!blocked) {
         const rows = [...(await pc.getStats()).values()], pair = rows.find(row => row.type === 'candidate-pair' && row.nominated && row.state === 'succeeded');
         const remote = rows.find(row => row.id === pair?.remoteCandidateId);
-        if (!['srflx', 'prflx'].includes(remote?.candidateType) || remote.address !== '11.0.0.2' || remote.port !== 45000) throw Error('Transfer bypassed the NAT candidate');
+        if (mode === 'tcp-pilot') {
+          if (remote?.protocol !== 'tcp' || remote.address !== '11.0.0.2' || remote.port !== 40200) throw Error('Transfer bypassed the isolated TCP ingress');
+        } else if (!['srflx', 'prflx'].includes(remote?.candidateType) || remote.address !== '11.0.0.2' || remote.port !== 45000) throw Error('Transfer bypassed the NAT candidate');
       }
       pc.close(); return result;
-    }, mode === 'blocked');
+    }, mode);
     emit({ type: 'done', ...result }); await close();
   }
 } catch (error) { emit({ type: 'error', message: error.message }); process.exitCode = 1; await close(); }

@@ -124,6 +124,10 @@ WORKER_TOOLS=/tmp/codex-worker-tools npm run test:gateway:worker
 
 `npm run test:rtc:nat` 需要 Linux 的 `iproute2`、`nftables`、固定 Go 和 Playwright 对应的 Chromium（`npx playwright install chromium`），也可用 `CHROME_PATH` 指定自己的 Chrome。缺少网络隔离条件时明确跳过，其他缺失依赖报错。`NAT_TEST_REQUIRED=1` 将缺少隔离条件也视为失败；CI 使用 `NAT_TEST_ROOT=1` 在 sudo 下只创建隔离网络，不修改主机网络。浏览器路径在提权前解析并显式传入，不依赖 root 的缓存或系统浏览器版本。
 
+每个成功的场景必须在一次信令协商内收到 256 KiB 的加密回显，并校验内容和实际选中的路径。输出中的 `ice`、`dtls`、`sctp` 和 `firstEcho` 分别表示从发起连接到客户端首次观察到对应状态或收到首块回显的毫秒数。浏览器使用事件，原生助手在等待业务通道时采样。比较同一拓扑的多次结果时可区分地址发现、握手和应用可用的延迟。
+
+`blocked` 和 `tcp-pilot` 同样封锁两端之间的 UDP。后者额外给隔离的节点配置一个可达的 TCP 入口，使用固定版本的 werift 和真实 Chromium 验证被动 ICE-TCP。面板实际运行的信令和入站保护只接纳已支持的传输。要对外提供 ICE-TCP，还需给这个入口加上与 UDP 相应的会话校验、接受连接数和握手超时限制，并在选定的部署环境单独验收。
+
 原生检查命令及依赖见[CI 说明](ci.md)。`test:native` 会操作目标桌面、发送测试文字并重载面板，只能在专用验收实例使用。
 
 ## 自己部署后的验收

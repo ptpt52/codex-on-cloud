@@ -77,11 +77,18 @@ try {
     });
     for (const peer of [server, client]) peer.child.once('exit', code => { if (code) fail(Error(`worker exited ${code}: ${peer.error()}`)); });
   });
-  assert.ok(requests >= 2); assert.equal(offers, 1); assert.equal(answers, 1);
+  // Only Chrome runs STUN in the TCP pilot. The node has a published ingress.
+  assert.ok(requests >= (mode === 'tcp-pilot' ? 1 : 2)); assert.equal(offers, 1); assert.equal(answers, 1);
   assert.equal(mappedUpdate, mode.endsWith('-late'));
   assert.equal(result.blocked === true, mode === 'blocked');
-  if (mode !== 'blocked') assert.equal(result.bytes, 262144);
-  console.log(`✓ actual isolated Linux SNAT: ${mode}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries`);
+  let stages = '';
+  if (mode !== 'blocked') {
+    assert.equal(result.bytes, 262144);
+    const names = ['ice', 'dtls', 'sctp', 'firstEcho'];
+    for (const name of names) assert.ok(Number.isInteger(result.timing[name]) && result.timing[name] <= result.timing.firstEcho, name);
+    stages = ' | ' + names.map(name => name + '=' + result.timing[name] + 'ms').join(' ');
+  }
+  console.log(`✓ actual isolated Linux SNAT: ${mode}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries${stages}`);
   const expected = { browser: 'stable', 'go-late': 'destination-dependent', blocked: 'unknown' }[mode];
   if (expected) {
     await startStun('13.0.0.1', 3479); await startStun('13.0.0.2', 3479);
