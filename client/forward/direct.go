@@ -95,6 +95,10 @@ func (value directSignal) hintAddresses(server bool) []string {
 	return []string{value.Hints.Browser}
 }
 func directSDP(sdp string, ipv6 bool, allowedHints ...string) (string, error) {
+	return selectDirectSDP(sdp, ipv6, 8, allowedHints)
+}
+
+func selectDirectSDP(sdp string, ipv6 bool, limit int, allowedHints []string) (string, error) {
 	if len(sdp) > 32768 || strings.ContainsRune(sdp, 0) {
 		return "", failure("protocol_error")
 	}
@@ -152,9 +156,9 @@ func directSDP(sdp string, ipv6 bool, allowedHints ...string) (string, error) {
 	}
 	selected := map[string]int{}
 	slots := 0
-	for round := 0; round < 4 && slots < 8; round++ {
+	for round := 0; round < 4 && slots < limit; round++ {
 		for _, group := range groups {
-			if round < len(group) && slots < 8 {
+			if round < len(group) && slots < limit {
 				selected[group[round]]++
 				slots++
 			}
@@ -192,6 +196,8 @@ type directSignal struct {
 	Enabled       bool   `json:"enabled"`
 	IPv6          bool   `json:"ipv6"`
 	STUN          string `json:"stun"`
+	Trickle       int    `json:"trickle"`
+	TrickleID     string `json:"trickleId"`
 	HintRevision  string `json:"hintRevision"`
 	HintAddresses struct {
 		Server  []string `json:"server"`
@@ -234,6 +240,8 @@ func directReady(data []byte, offered, offeredPreflight int) (int, bool, bool) {
 
 type directPeer struct {
 	pc               *webrtc.PeerConnection
+	endpoints        *directUDPEndpoints
+	closeEndpoints   sync.Once
 	health           *webrtc.DataChannel
 	id               uint32
 	ready, available bool
@@ -254,6 +262,13 @@ func (p *directPeer) close() {
 		p.writer.close()
 	}
 	p.pc.Close()
+	p.releaseEndpoints()
+}
+
+func (p *directPeer) releaseEndpoints() {
+	if p.endpoints != nil {
+		p.closeEndpoints.Do(p.endpoints.close)
+	}
 }
 
 type directManager struct {
@@ -291,7 +306,7 @@ func (m *directManager) accept(value directSignal) {
 	m.mu.Lock()
 	switch value.Type {
 	case "rtc_config":
-		if m.configured && m.config.Hints == value.Hints && slices.Equal(m.config.HintAddresses.Server, value.HintAddresses.Server) && slices.Equal(m.config.HintAddresses.Browser, value.HintAddresses.Browser) && m.config.Enabled == value.Enabled && m.config.IPv6 == value.IPv6 && m.config.STUN == value.STUN && m.config.HintRevision == value.HintRevision && m.config.Window == value.Window && m.config.Preflight == value.Preflight {
+		if m.configured && m.config.Hints == value.Hints && slices.Equal(m.config.HintAddresses.Server, value.HintAddresses.Server) && slices.Equal(m.config.HintAddresses.Browser, value.HintAddresses.Browser) && m.config.Enabled == value.Enabled && m.config.IPv6 == value.IPv6 && m.config.STUN == value.STUN && m.config.HintRevision == value.HintRevision && m.config.Window == value.Window && m.config.Preflight == value.Preflight && m.config.Trickle == value.Trickle {
 			m.mu.Unlock()
 			return
 		}
@@ -522,14 +537,28 @@ func (m *directManager) negotiate() (reason string) {
 	logger.Writer = io.Discard
 	settings.LoggerFactory = logger
 	servers := []webrtc.ICEServer{}
+	var endpoints *directUDPEndpoints
 	if strings.HasPrefix(config.STUN, "stun:") && len(config.STUN) <= 256 && !strings.ContainsAny(config.STUN, "@/?#\r\n") {
-		servers = append(servers, webrtc.ICEServer{URLs: []string{config.STUN}})
+		if config.Trickle == 1 {
+			endpoints = openDirectUDPEndpoints(m.ctx, config, logger.NewLogger("forward-ice"))
+		}
+		if endpoints != nil {
+			settings.SetICEUDPMux(endpoints.mux)
+			// Pion checks every 200 ms. Keep the pair eligible while the other
+			// side is waiting for this socket's bounded five-second discovery.
+			settings.SetICEMaxBindingRequests(30)
+		} else {
+			servers = append(servers, webrtc.ICEServer{URLs: []string{config.STUN}})
+		}
 	}
 	pc, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{ICEServers: servers})
 	if err != nil {
+		if endpoints != nil {
+			endpoints.close()
+		}
 		return
 	}
-	p := &directPeer{pc: pc, id: id, streams: make(map[*directChannel]struct{}), window: 4, writer: newDirectWriter(m.ctx)}
+	p := &directPeer{pc: pc, endpoints: endpoints, id: id, streams: make(map[*directChannel]struct{}), window: 4, writer: newDirectWriter(m.ctx)}
 	m.mu.Lock()
 	m.peer = p
 	m.mu.Unlock()
@@ -605,6 +634,7 @@ func (m *directManager) negotiate() (reason string) {
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateClosed || state == webrtc.PeerConnectionStateFailed {
 			p.writer.close()
+			p.releaseEndpoints()
 		}
 		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed || state == webrtc.PeerConnectionStateDisconnected {
 			m.mu.Lock()
@@ -623,23 +653,45 @@ func (m *directManager) negotiate() (reason string) {
 		return
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
+	var candidates chan struct{}
+	wait := 1500 * time.Millisecond
+	if config.Trickle == 1 {
+		wait = 80 * time.Millisecond
+		candidates = make(chan struct{}, 1)
+		pc.OnICECandidate(func(*webrtc.ICECandidate) {
+			select {
+			case candidates <- struct{}{}:
+			default:
+			}
+		})
+	}
 	if pc.SetLocalDescription(offer) != nil {
 		return
 	}
-	timer := time.NewTimer(1500 * time.Millisecond)
+	timer := time.NewTimer(wait)
 	select {
 	case <-gathered:
+		timer.Stop()
+	case <-candidates:
 		timer.Stop()
 	case <-timer.C:
 	case <-m.ctx.Done():
 		timer.Stop()
 		return
 	}
-	sdp, err := directSDP(pc.LocalDescription().SDP, config.IPv6, config.hintAddresses(false)...)
+	incremental := config.Trickle == 1 && (endpoints != nil || pc.ICEGatheringState() != webrtc.ICEGatheringStateComplete)
+	limit := 8
+	record := map[string]any{"type": "rtc_offer", "id": id}
+	if incremental {
+		limit = 4
+		record["trickle"] = true
+	}
+	sdp, err := selectDirectSDP(pc.LocalDescription().SDP, config.IPv6, limit, config.hintAddresses(false))
 	if err != nil {
 		return
 	}
-	if m.write(map[string]any{"type": "rtc_offer", "id": id, "sdp": sdp}) != nil {
+	record["sdp"] = sdp
+	if m.write(record) != nil {
 		return
 	}
 	timer = time.NewTimer(12 * time.Second)
@@ -653,19 +705,93 @@ func (m *directManager) negotiate() (reason string) {
 			if answer.Type == "rtc_status" {
 				return answer.Reason
 			}
-			sdp, err = directSDP(answer.SDP, config.IPv6, config.hintAddresses(true)...)
+			remoteSDP, err := directSDP(answer.SDP, config.IPv6, config.hintAddresses(true)...)
 			if err != nil {
 				return
 			}
-			if pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}) != nil {
+			if pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: remoteSDP}) != nil {
 				return
 			}
 			failed = false
+			if incremental && trickleIDPattern.MatchString(answer.TrickleID) {
+				m.sendCandidates(p, config, sdp, answer.TrickleID, candidates, gathered)
+			}
 			return ""
 		case <-timer.C:
 			return
 		case <-m.ctx.Done():
 			return
+		}
+	}
+}
+
+var trickleIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
+
+func (m *directManager) sendCandidates(p *directPeer, config directSignal, initial, token string, changed, gathered <-chan struct{}) {
+	sent := make(map[string]bool)
+	for line := range strings.SplitSeq(initial, "\r\n") {
+		if value, ok := strings.CutPrefix(line, "a=candidate:"); ok {
+			sent[value] = true
+		}
+	}
+	deadline := time.NewTimer(6 * time.Second)
+	defer deadline.Stop()
+	var mapping <-chan []string
+	if p.endpoints != nil {
+		mapping = p.endpoints.mapped
+	}
+	var mapped []string
+	expired := false
+	for batches := 0; ; {
+		m.mu.Lock()
+		current := m.peer == p && !p.draining
+		m.mu.Unlock()
+		if !current || m.ctx.Err() != nil || p.pc.ConnectionState() == webrtc.PeerConnectionStateClosed {
+			return
+		}
+		end := expired || mapping == nil && p.pc.ICEGatheringState() == webrtc.ICEGatheringStateComplete
+		// Keep the final batch available for late STUN results.
+		if end || batches < 3 {
+			local := p.pc.LocalDescription()
+			if local == nil {
+				return
+			}
+			sdp, err := directSDP(local.SDP, config.IPv6, config.hintAddresses(false)...)
+			if err != nil {
+				return
+			}
+			batch := []string{}
+			for _, value := range mapped {
+				if !sent[value] && len(sent) < 8 {
+					batch = append(batch, "candidate:"+value)
+					sent[value] = true
+				}
+			}
+			for line := range strings.SplitSeq(sdp, "\r\n") {
+				value, ok := strings.CutPrefix(line, "a=candidate:")
+				if ok && !sent[value] && len(sent) < 8 && (end || len(sent) < 6 || strings.Contains(value, " typ srflx")) {
+					batch = append(batch, "candidate:"+value)
+					sent[value] = true
+				}
+			}
+			end = end || len(sent) >= 8
+			if end || len(batch) > 0 {
+				if m.write(map[string]any{"type": "rtc_candidates", "id": p.id, "trickleId": token, "candidates": batch, "end": end}) != nil || end {
+					return
+				}
+				batches++
+			}
+		}
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-gathered:
+			gathered = nil
+		case mapped = <-mapping:
+			mapping = nil
+		case <-changed:
+		case <-deadline.C:
+			expired = true
 		}
 	}
 }

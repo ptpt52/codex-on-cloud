@@ -2,6 +2,7 @@ import { RTCPeerConnection } from 'werift';
 import { peerAddress, rtcIceConfiguration } from './rtc-network.mjs';
 import { rtcDirectKind } from './public/rtc-stats.js';
 import { guardIceAgent } from './rtc-guard.mjs';
+import { createRTCTrickle, rtcTrickleRequest } from './rtc-trickle.mjs';
 import { forwardChannel } from './forward-channel.mjs';
 import { guardSCTP } from './rtc-sctp.mjs';
 import { createFlowBudget } from './flow-budget.mjs';
@@ -10,6 +11,19 @@ import { validTransferWindow } from './public/transfer-window.js';
 import { createHeartbeatPolicy } from './public/health.js';
 import { heartbeatProgress, HEARTBEAT_CONGESTION_GRACE } from './public/transport-policy.js';
 export { guardSCTP as guardForwardSCTP } from './rtc-sctp.mjs';
+
+export function validForwardOffer(value, lastId) {
+  const fields = Object.keys(value).sort().join(',');
+  return (fields === 'id,sdp,type' || fields === 'id,sdp,trickle,type' && value.trickle === true) &&
+    Number.isInteger(value.id) && value.id > lastId && value.id <= 2147483647;
+}
+
+export function forwardCandidateUpdate(peer, id, value) {
+  if (Object.keys(value).sort().join(',') !== 'candidates,end,id,trickleId,type' || !Number.isInteger(value.id) ||
+      value.id < 1 || value.id > 2147483647) throw Error('Invalid forward candidates');
+  const body = rtcTrickleRequest({ id: value.trickleId, candidates: value.candidates, end: value.end });
+  if (value.id === id && peer?.trickleId === body.id) void peer.addCandidates(body).catch(() => {});
+}
 
 export function forwardNegotiationFailure(pc) {
   if (!['connected', 'completed'].includes(pc.iceConnectionState)) return 'rtc_ice_timeout';
@@ -30,7 +44,7 @@ export function createForwardPeer({ address, ipv6Address, alternateAddress, remo
   const sockets = new Set();
   const budget = flowBudget;
   const writer = createRTCWriter({ valid: () => authorized(), failed: () => { void handle.destroy('buffer_limit'); } });
-  let window = 4, preflight = false;
+  let window = 4, preflight = false, trickle;
   let ended = false, closing, control, authenticated = false, draining = false, timer, pingTimer, deadline, nonce = 0, pending = 0, sentAt = 0, successes = 0;
   let current = { id, available: false, family: null, rttMs: null, reason: 'rtc_connecting' };
   const authorized = () => !ended && valid();
@@ -53,17 +67,19 @@ export function createForwardPeer({ address, ipv6Address, alternateAddress, remo
   };
   const handle = {
     get state() { return current; },
+    get trickleId() { return trickle?.id; },
+    addCandidates(body) { return trickle.accept(body); },
     get streams() { return sockets.size; },
     unhealthy(reason) { successes = 0; report(false, reason); },
     drain() { draining = true; report(false, 'rtc_draining'); },
     destroy(reason = 'rtc_unavailable') {
       if (ended) return closing;
       successes = 0; report(false, reason); ended = true;
-      clearTimeout(timer); clearTimeout(pingTimer); clearTimeout(deadline);
+      clearTimeout(timer); clearTimeout(pingTimer); clearTimeout(deadline); trickle?.close();
       for (const socket of sockets) socket.terminate();
       control?.close(); writer.close(); budget.close(); closed(); closing = pc.close().catch(() => {}); return closing;
     },
-    async answer(offer) {
+    async answer(offer, initialTrickleOffer) {
       try {
         await pc.setRemoteDescription(offer);
         guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy('buffer_limit'); });
@@ -71,6 +87,8 @@ export function createForwardPeer({ address, ipv6Address, alternateAddress, remo
         if (!authorized()) throw new Error('Revoked');
         await pc.setLocalDescription(await pc.createAnswer());
         if (!authorized() || Buffer.byteLength(pc.localDescription.sdp) > 32768) throw new Error('Revoked or oversized');
+        if (initialTrickleOffer) trickle = createRTCTrickle({ peer: pc, offer: initialTrickleOffer, hintedOffer: offer,
+          policy: { ipv6: !!ipv6Address, hints: remoteHints }, authorized });
         return pc.localDescription.sdp;
       } catch { await handle.destroy('rtc_negotiation_failed'); throw new Error('Direct negotiation failed'); }
     },

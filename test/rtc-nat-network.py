@@ -52,7 +52,7 @@ run('ip', 'link', 'set', 'lo', 'up')
 # no default route or interface connecting the test to the host or the Internet.
 run('ip', 'addr', 'add', '13.0.0.1/32', 'dev', 'lo')
 run('sysctl', '-qw', 'net.ipv4.ip_forward=1')
-for mode in ['browser', 'go', 'blocked']:
+for mode in ['browser', 'go', 'go-late', 'blocked']:
     children = []
     capture = None
     try:
@@ -65,7 +65,7 @@ for mode in ['browser', 'go', 'blocked']:
                 ('a', gateway_a, client_a, 1, 11, 45000),
                 ('b', gateway_b, client_b, 2, 12, 45100)]:
             link(os.getpid(), f'wan-{letter}', f'{public}.0.0.1/24', gateway, 'wan', f'{public}.0.0.2/24')
-            network = f'100.64.{lan}' if mode == 'go' else f'10.0.{lan}'
+            network = f'100.64.{lan}' if mode.startswith('go') else f'10.0.{lan}'
             link(gateway, 'lan', f'{network}.1/24', client, 'eth0', f'{network}.2/24')
             inside(gateway, 'ip', 'route', 'add', 'default', 'via', f'{public}.0.0.1')
             inside(client, 'ip', 'route', 'add', 'default', 'via', f'{network}.1')
@@ -84,7 +84,7 @@ table inet filter {{
 ''')
         if os.environ.get('NAT_TEST_DEBUG') == '1':
             capture = subprocess.Popen(['nsenter', '-t', str(client_b), '-n', '--', 'tcpdump', '-ni', 'any', '-c', '120', '-l', 'udp and not port 53 and not port 5353'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        test_env = dict(os.environ, NAT_TEST_SERVER_ADDRESS='100.64.1.2' if mode == 'go' else '10.0.1.2', CHROME_PATH=sys.argv[4])
+        test_env = dict(os.environ, NAT_TEST_SERVER_ADDRESS='100.64.1.2' if mode.startswith('go') else '10.0.1.2', CHROME_PATH=sys.argv[4])
         result = subprocess.run([sys.argv[1], 'test/rtc-nat-coordinator.mjs', mode,
                                  str(client_a), str(client_b), sys.argv[2]],
                                 timeout=60, check=True, env=test_env)

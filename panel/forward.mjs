@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { equal } from './auth.mjs';
 import { FORWARD_ERRORS } from './forward-errors.mjs';
-import { createForwardPeer } from './forward-rtc.mjs';
+import { createForwardPeer, forwardCandidateUpdate, validForwardOffer } from './forward-rtc.mjs';
 import { rtcOffer } from './rtc-network.mjs';
 import { rtcBindAddresses } from './rtc.mjs';
 import { rtcHints, withHintCandidates } from './rtc-hints.mjs';
@@ -175,7 +175,7 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
     poolFor(item)?.configure();
     return { ok: true };
   }
-  function sendConfig(item) { send(item, { type: 'rtc_config', enabled: !!config.webrtc, ipv6: !!config.webrtcIPv6, stun: config.webrtcStunUrl || '', hints: item.hints, window: 16, preflight: 1 }); }
+  function sendConfig(item) { send(item, { type: 'rtc_config', enabled: !!config.webrtc, ipv6: !!config.webrtcIPv6, stun: config.webrtcStunUrl || '', hints: item.hints, window: 16, preflight: 1, trickle: 1 }); }
   function control(item, ws, resume = false, capable = false) {
     // Reverse helpers wait for local consent before heartbeats are installed.
     // Handle receiver errors from the first frame, including resume handshakes;
@@ -207,6 +207,10 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
       if (item.direction === 'reverse' && item.state === 'connecting' && value?.type === 'error' && Object.keys(value).sort().join(',') === 'code,type' && value.code === 'reverse_denied') return remove(item, 'reverse_denied');
       if (item.state === 'active' && item.directClient) {
         if (value?.type === 'rtc_offer') { void negotiate(item, value); return; }
+        if (value?.type === 'rtc_candidates') {
+          try { forwardCandidateUpdate(item.peer, item.peerId, value); } catch { remove(item, 'protocol_error'); }
+          return;
+        }
         if (value?.type === 'rtc_failed' && Object.keys(value).sort().join(',') === 'id,type' && value.id === item.peerId) { item.peer?.unhealthy('rtc_channel_failed'); return; }
         if (value?.type === 'rtc_drain' && Object.keys(value).sort().join(',') === 'id,type' && value.id === item.peerId) { item.peer?.drain(); return; }
       }
@@ -242,7 +246,7 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
   function report(item, value) { item.direct = value; send(item, { type: 'rtc_status', ...value }); }
   async function negotiate(item, value) {
     const control = item.control, current = () => active(item) && item.control === control;
-    if (Object.keys(value).sort().join(',') !== 'id,sdp,type' || !Number.isInteger(value.id) || value.id <= item.peerId || value.id > 2147483647) return remove(item, 'protocol_error');
+    if (!validForwardOffer(value, item.peerId)) return remove(item, 'protocol_error');
     const rejected = reason => {
       if (!current()) return;
       const state = { id: value.id, available: false, reason, family: null, rttMs: null };
@@ -252,7 +256,10 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
     if (!config.webrtc) return rejected('rtc_disabled');
     if (negotiating || now() - item.peerAt < 10000 || item.peer?.streams || peers.size >= 4 && !item.peer) return rejected('rtc_busy');
     const hints = { ...item.hints };
-    let offer; try { offer = withHintCandidates(rtcOffer({ type: 'offer', sdp: value.sdp }, { ipv6: !!config.webrtcIPv6, hints: [hints.browser] }), hints.browser, { ipv6: !!config.webrtcIPv6 }); } catch { return rejected('rtc_negotiation_failed'); }
+    let initial;
+    try { initial = rtcOffer({ ...value, type: 'offer' }, { ipv6: !!config.webrtcIPv6, hints: [hints.browser] }); }
+    catch { return rejected('rtc_negotiation_failed'); }
+    const offer = withHintCandidates(initial, hints.browser, { ipv6: !!config.webrtcIPv6 });
     negotiating = true; item.peerAt = now();
     try {
       await item.peer?.destroy();
@@ -267,8 +274,8 @@ export function createForwarding(config, { now = Date.now, createPeer = config.f
         reverse: item.direction === 'reverse',
         connect: (socket, id) => { if (!active(item) || !live()) return socket.terminate(); if (item.direction === 'reverse') return reverse.transfer(item, socket, id); const reason = reserve(item); if (reason) { item.errorCode = reason; socket.close(4000, reason); } else transfer(item, socket); } });
       item.peer = peer; report(item, peer.state);
-      const sdp = withHintCandidates({ type: 'answer', sdp: await peer.answer(offer) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
-      if (current() && item.peer === peer) send(item, { type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp });
+      const sdp = withHintCandidates({ type: 'answer', sdp: await peer.answer(offer, value.trickle ? initial : undefined) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
+      if (current() && item.peer === peer) send(item, { type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp, trickleId: peer.trickleId });
     } catch { rejected('rtc_negotiation_failed'); }
     finally { negotiating = false; }
   }

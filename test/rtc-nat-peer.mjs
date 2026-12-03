@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import { chromium } from '@playwright/test';
 import { createRTCBridge } from '../panel/rtc.mjs';
-import { createForwardPeer } from '../panel/forward-rtc.mjs';
+import { createForwardPeer, forwardCandidateUpdate } from '../panel/forward-rtc.mjs';
 import { rtcOffer, rtcAddress } from '../panel/rtc-network.mjs';
 
 const [role, mode] = process.argv.slice(2), emit = value => process.stdout.write(JSON.stringify(value) + '\n');
@@ -19,19 +19,21 @@ try {
     phase('waiting-for-offer');
     input.on('line', line => { void (async () => {
       assert.ok(Buffer.byteLength(line) <= 49152); const record = JSON.parse(line);
+      if (record.type === 'rtc_candidates') { forwardCandidateUpdate(peer, peer.state.id, record); return; }
       if (!['offer', 'rtc_offer'].includes(record.type)) return;
       phase('answering');
       const address = rtcAddress(); assert.equal(address, process.env.NAT_TEST_SERVER_ADDRESS);
       const options = { address, stunUrl: 'stun:13.0.0.1:3478', valid: () => !ended, closed() {} };
-      peer = mode === 'go' ? createForwardPeer({ ...options, id: record.id, authenticate: value => value === token,
+      peer = mode.startsWith('go') ? createForwardPeer({ ...options, id: record.id, authenticate: value => value === token,
         status: value => emit({ type: 'rtc_status', ...value }), connect: socket => socket.on('message', (bytes, binary) => { assert.equal(binary, true); socket.send(bytes); }) })
         : createRTCBridge({ ...options, serviceOnly: true, connectFiles: channel => {
           channel.onMessage.subscribe(bytes => channel.send(bytes)); return { close() { channel.close(); } };
         } });
-      const answer = await peer.answer(rtcOffer({ type: 'offer', sdp: reflexiveOnly(record.sdp) }));
+      const offer = rtcOffer({ type: 'offer', sdp: reflexiveOnly(record.sdp), trickle: record.trickle });
+      const answer = await peer.answer(offer, record.trickle ? offer : undefined);
       const sdp = reflexiveOnly(typeof answer === 'string' ? answer : answer.sdp);
       assert.match(sdp, /11\.0\.0\.2 45000 typ srflx/);
-      emit({ type: mode === 'go' ? 'rtc_answer' : 'answer', id: record.id, sdp });
+      emit({ type: mode.startsWith('go') ? 'rtc_answer' : 'answer', id: record.id, sdp, trickleId: peer.trickleId });
       phase('waiting-for-data');
     })().catch(error => { emit({ type: 'error', message: error.message }); void close(); }); });
     emit({ type: 'ready' });

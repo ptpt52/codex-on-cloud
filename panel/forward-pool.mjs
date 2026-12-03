@@ -5,6 +5,7 @@ import { rtcOffer } from './rtc-network.mjs';
 import { withHintCandidates } from './rtc-hints.mjs';
 import { rtcBindAddresses } from './rtc.mjs';
 import { forwardHeartbeat } from './forward-heartbeat.mjs';
+import { forwardCandidateUpdate, validForwardOffer } from './forward-rtc.mjs';
 import { createForwardMux, MUX_LIMITS } from './forward-mux.mjs';
 import { createPathQuality, pathPreferred, ROUTE_COOLDOWN } from './public/transport-policy.js';
 
@@ -26,7 +27,7 @@ export function createForwardPool({ config, scope, valid, configuration, connect
   }
   function options() {
     const hints = configuration();
-    return { type: 'rtc_config', enabled: !!config.webrtc && hints.active, ipv6: !!config.webrtcIPv6, stun: config.webrtcStunUrl || '', window: 16, preflight: 1,
+    return { type: 'rtc_config', enabled: !!config.webrtc && hints.active, ipv6: !!config.webrtcIPv6, stun: config.webrtcStunUrl || '', window: 16, preflight: 1, trickle: 1,
       hints: { server: hints.server[0] || '', browser: hints.browser[0] || '' }, hintAddresses: { server: hints.server, browser: hints.browser }, hintRevision: createHash('sha256').update(JSON.stringify([hints.server, hints.browser])).digest('hex') };
   }
   function configure() {
@@ -43,13 +44,13 @@ export function createForwardPool({ config, scope, valid, configuration, connect
       if (!peer) current = state;
       send({ type: 'rtc_status', ...state });
     };
-    if (Object.keys(value).sort().join(',') !== 'id,sdp,type' || !Number.isInteger(value.id) || value.id <= peerId || value.id > 2147483647) return link.terminate();
+    if (!validForwardOffer(value, peerId)) return link.terminate();
     if (!options().enabled) return rejected('rtc_disabled');
     if (performance.now() - peerAt < 10000 || peer?.streams || !acquire(!!peer)) return rejected('rtc_busy');
     try {
       const hints = configuration();
-      let offer = rtcOffer({ type: 'offer', sdp: value.sdp }, { ipv6: !!config.webrtcIPv6, hints: hints.browser });
-      offer = withHintCandidates(offer, hints.browser, { ipv6: !!config.webrtcIPv6 });
+      const initial = rtcOffer({ ...value, type: 'offer' }, { ipv6: !!config.webrtcIPv6, hints: hints.browser });
+      const offer = withHintCandidates(initial, hints.browser, { ipv6: !!config.webrtcIPv6 });
       peerAt = performance.now();
       await peer?.destroy();
       if (!live() || ws !== link) return;
@@ -79,8 +80,8 @@ export function createForwardPool({ config, scope, valid, configuration, connect
         status: state => { if (peer === candidate && live()) report(state); },
         closed: () => { if (peer === candidate) peer = undefined; } });
       peer = candidate; report(peer.state);
-      const sdp = withHintCandidates({ type: 'answer', sdp: await candidate.answer(offer) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
-      if (live() && ws === link && peer === candidate) send({ type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp });
+      const sdp = withHintCandidates({ type: 'answer', sdp: await candidate.answer(offer, value.trickle ? initial : undefined) }, hints.server, { ipv6: !!binds.ipv6Address }).sdp;
+      if (live() && ws === link && peer === candidate) send({ type: 'rtc_answer', id: value.id, typeDescription: 'answer', sdp, trickleId: candidate.trickleId });
     } catch { rejected('rtc_negotiation_failed'); }
     finally { release(); }
   }
@@ -127,6 +128,7 @@ export function createForwardPool({ config, scope, valid, configuration, connect
             pending = 0; clearTimeout(deadline); healthAt = performance.now(); relayQuality.sample(healthAt - sentAt); return;
           }
           if (value?.type === 'rtc_offer') { void negotiate(link, value); return; }
+          if (value?.type === 'rtc_candidates') { forwardCandidateUpdate(peer, peerId, value); return; }
           if (['rtc_failed', 'rtc_drain'].includes(value?.type) && Object.keys(value).sort().join(',') === 'id,type' && value.id === peerId) {
             if (value.type === 'rtc_drain') peer?.drain(); else peer?.unhealthy('rtc_channel_failed'); return;
           }

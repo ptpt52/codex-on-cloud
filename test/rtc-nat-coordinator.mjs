@@ -7,12 +7,18 @@ import { Message, methods, classes, parseMessage } from 'werift';
 
 const [mode, serverPid, clientPid, binary] = process.argv.slice(2), children = [];
 const stun = dgram.createSocket('udp4'); let requests = 0;
+let firstClientProbe;
 stun.on('message', (bytes, peer) => {
   if (++requests > 128 || bytes.length > 2048) return;
   const request = parseMessage(bytes);
   if (request?.messageClass !== classes.REQUEST || request.messageMethod !== methods.BINDING) return;
   const response = new Message(methods.BINDING, classes.RESPONSE, request.transactionId)
     .setAttribute('XOR-MAPPED-ADDRESS', [peer.address, peer.port]).addFingerprint();
+  if (mode === 'go-late' && peer.address === '12.0.0.2') {
+    firstClientProbe ??= performance.now();
+    const delay = 2000 - (performance.now() - firstClientProbe);
+    if (delay > 0) { setTimeout(() => stun.send(response.bytes, peer.port, peer.address), delay).unref(); return; }
+  }
   stun.send(response.bytes, peer.port, peer.address);
 });
 stun.bind(3478, '13.0.0.1'); await once(stun, 'listening');
@@ -23,7 +29,7 @@ function worker(pid, args, env = {}) {
   const listeners = new Set(), lines = createInterface({ input: child.stdout });
   lines.on('line', line => {
     size += Buffer.byteLength(line); if (size > 131072) { child.kill(); return; }
-    if (!line.startsWith('{')) return;
+    if (!line.startsWith('{')) { stderr = (stderr + '\n' + line).slice(-16384); return; }
     const value = JSON.parse(line);
     if (value.type === 'stage') { stage = value.stage; return; }
     for (const listener of listeners) listener(value);
@@ -38,14 +44,20 @@ try {
     server.listeners.add(value => { if (value.type === 'ready') { clearTimeout(timer); resolve(); } });
     server.child.once('exit', code => { clearTimeout(timer); reject(Error(`answer worker exited ${code}: ${server.error()}`)); });
   });
-  client = mode === 'go' ? worker(clientPid, [binary, '-test.run', '^TestNATPeerWorker$'], { FORWARD_NAT_WORKER: '1' })
+  client = mode.startsWith('go') ? worker(clientPid, [binary, '-test.run', '^TestNATPeerWorker$'], { FORWARD_NAT_WORKER: mode })
     : worker(clientPid, [process.execPath, 'test/rtc-nat-peer.mjs', 'browser', mode]);
-  let offers = 0, answers = 0;
+  let offers = 0, answers = 0, mappedUpdate = false;
   const result = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('NAT flow timeout: ' + server.error() + client.error())), 35000);
-    const fail = error => { clearTimeout(timer); reject(Error(`${error.message}; offers=${offers}, answers=${answers}; server ${server.error()}; client ${client.error()}`)); };
+    const fail = error => { clearTimeout(timer); reject(Error(`${error.message}; offers=${offers}, answers=${answers}, mappedUpdate=${mappedUpdate}; server ${server.error()}; client ${client.error()}`)); };
     client.listeners.add(value => {
-      if (['offer', 'rtc_offer'].includes(value.type)) { offers++; server.write(value); }
+      if (['offer', 'rtc_offer'].includes(value.type)) {
+        if (mode === 'go-late') { assert.equal(value.trickle, true); assert.doesNotMatch(value.sdp, / typ srflx/); }
+        offers++; server.write(value);
+      } else if (value.type === 'rtc_candidates') {
+        mappedUpdate ||= value.candidates.some(line => line.includes('12.0.0.2 45100 typ srflx'));
+        server.write(value);
+      }
       else if (value.type === 'done') { clearTimeout(timer); resolve(value); }
       else if (value.type === 'error') fail(Error(value.message));
     });
@@ -57,9 +69,10 @@ try {
     for (const peer of [server, client]) peer.child.once('exit', code => { if (code) fail(Error(`worker exited ${code}: ${peer.error()}`)); });
   });
   assert.ok(requests >= 2); assert.equal(offers, 1); assert.equal(answers, 1);
+  assert.equal(mappedUpdate, mode === 'go-late');
   assert.equal(result.blocked === true, mode === 'blocked');
   if (mode !== 'blocked') assert.equal(result.bytes, 262144);
-  console.log(`✓ actual isolated Linux SNAT: ${mode === 'go' ? 'Go/Pion helper' : mode === 'browser' ? 'Chrome/werift' : 'UDP-blocked Chrome'}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries`);
+  console.log(`✓ actual isolated Linux SNAT: ${mode}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries`);
 } finally {
   // A final rtc_status can arrive after the Go worker has reported success.
   // Stop relaying before ending stdin; cleanup must not write to ended pipes.
