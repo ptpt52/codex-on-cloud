@@ -17,6 +17,26 @@ function fixture(ipv6 = false) {
 }
 const answer = (name, data, type = 'A', ttl = 120) => ({ name, data, type, ttl });
 
+test('an answer on the second selected interface survives a failed primary and shares the lookup lifetime', async () => {
+  const sockets = new Map(), queries = [], closed = [];
+  const lookup = createMDNSLookup({ address: '10.0.0.1', alternateAddress: '192.168.20.1', create({ interface: iface }) {
+    const socket = new EventEmitter();
+    socket.query = (questions, cb) => { queries.push([iface, questions[0].name]); cb(iface === '10.0.0.1' ? Error('offline') : null); };
+    socket.destroy = () => closed.push(iface);
+    sockets.set(iface, socket);
+    return socket;
+  } });
+  const result = lookup.lookup('mobile.local');
+  assert.equal(lookup.lookup('Mobile.LOCAL'), result);
+  assert.deepEqual(queries, [['10.0.0.1', 'mobile.local'], ['192.168.20.1', 'mobile.local']]);
+  sockets.get('10.0.0.1').emit('error', Error('removed'));
+  sockets.get('10.0.0.1').emit('response', { answers: [answer('mobile.local', '10.0.0.2')] });
+  sockets.get('192.168.20.1').emit('response', { answers: [answer('mobile.local', '192.168.20.9')] });
+  assert.equal(await result, '192.168.20.9');
+  lookup.close(); lookup.close();
+  assert.deepEqual(closed, ['10.0.0.1', '192.168.20.1']);
+});
+
 test('mDNS finds matching A records beyond the first answer, normalizes names and handles additional records', async () => {
   const f = fixture(); assert.equal(f.created, 0);
   const first = f.lookup.lookup('Chrome-uuid.local'), duplicate = f.lookup.lookup('chrome-uuid.LOCAL.');

@@ -27,7 +27,7 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
   // One application m-section: prepare its transport before remote candidates
   // arrive, so Chrome's masked addresses use our bounded, multi-record lookup.
   pc.createSctpTransport();
-  for (const transport of pc.iceTransports) transport.connection.lookup = createMDNSLookup({ address, ipv6: !!ipv6Address });
+  for (const transport of pc.iceTransports) transport.connection.lookup = createMDNSLookup({ address, alternateAddress, ipv6: !!ipv6Address });
   let channel, queuedStream, control, health, files, upstream, terminal, trickle, ended = false, closePromise, activated = false, videoReady = false, openVideo;
   const writer = serviceOnly || connectStream ? createRTCWriter({ valid: () => authorized(), failed: () => { void handle.destroy(); } }) : undefined;
   let timer = setTimeout(() => handle.destroy(), RTC_SIGNAL_TIMEOUT + RTC_TIMEOUT + 2000).unref();
