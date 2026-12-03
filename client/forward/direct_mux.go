@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -17,7 +18,7 @@ type directUDPEndpoints struct {
 	mux       *ice.MultiUDPMuxDefault
 	byAddress map[string]*ice.UniversalUDPMuxDefault
 	cancel    context.CancelFunc
-	mapped    <-chan []string
+	mapped    <-chan string
 }
 
 func openDirectUDPEndpoints(ctx context.Context, config directSignal, logger logging.LeveledLogger) *directUDPEndpoints {
@@ -67,28 +68,35 @@ func openDirectUDPEndpoints(ctx context.Context, config directSignal, logger log
 	if len(muxes) == 0 {
 		return nil
 	}
-	discovery, cancel := context.WithTimeout(ctx, 5*time.Second)
-	result := make(chan []string, 1)
-	e := &directUDPEndpoints{mux: ice.NewMultiUDPMuxDefault(muxes...), byAddress: byAddress, mapped: result, cancel: cancel}
-	go func() {
-		defer cancel()
-		found := make(chan string, 2)
-		target := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
-		go func() { found <- e.discover(discovery, "udp4", target, config.IPv6) }()
-		count := 1
-		if config.IPv6 {
-			count++
-			go func() { found <- e.discover(discovery, "udp6", target, true) }()
-		}
-		var lines []string
-		for range count {
-			if line := <-found; line != "" {
-				lines = append(lines, line)
-			}
-		}
-		result <- lines
-	}()
+	e := &directUDPEndpoints{mux: ice.NewMultiUDPMuxDefault(muxes...), byAddress: byAddress}
+	target := net.JoinHostPort(server.Host, strconv.Itoa(server.Port))
+	e.mapped, e.cancel = discoverMappings(ctx, config.IPv6, func(ctx context.Context, family string) string {
+		return e.discover(ctx, family, target, config.IPv6)
+	})
 	return e
+}
+
+func discoverMappings(ctx context.Context, ipv6 bool, lookup func(context.Context, string) string) (<-chan string, context.CancelFunc) {
+	discovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+	result := make(chan string, 2)
+	var workers sync.WaitGroup
+	families := []string{"udp4"}
+	if ipv6 {
+		families = append(families, "udp6")
+	}
+	for _, family := range families {
+		workers.Go(func() {
+			if line := lookup(discovery, family); line != "" {
+				result <- line
+			}
+		})
+	}
+	go func() {
+		workers.Wait()
+		cancel()
+		close(result)
+	}()
+	return result, cancel
 }
 
 func (e *directUDPEndpoints) discover(ctx context.Context, family, target string, ipv6 bool) string {

@@ -10,6 +10,33 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+func TestFastMappedAddressCanBeSentWhileTheOtherFamilyIsStillWaiting(t *testing.T) {
+	for _, fast := range []string{"udp4", "udp6"} {
+		t.Run(fast, func(t *testing.T) {
+			candidates, cancel := discoverMappings(t.Context(), true, func(ctx context.Context, family string) string {
+				if family == fast {
+					return family
+				}
+				<-ctx.Done()
+				return ""
+			})
+			defer cancel()
+			select {
+			case result := <-candidates:
+				if result != fast {
+					t.Fatalf("got %q, expected %q", result, fast)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("fast mapping waited for the other family")
+			}
+			cancel()
+			if result, ok := <-candidates; ok {
+				t.Fatalf("unexpected mapping after cancellation: %q", result)
+			}
+		})
+	}
+}
+
 func TestVPNHintsAreScopedToTheConfiguredPeer(t *testing.T) {
 	for _, host := range []string{"100.64.0.2", "fd00::2"} {
 		ip := net.ParseIP(host)

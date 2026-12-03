@@ -736,7 +736,7 @@ func (m *directManager) sendCandidates(p *directPeer, config directSignal, initi
 	}
 	deadline := time.NewTimer(6 * time.Second)
 	defer deadline.Stop()
-	var mapping <-chan []string
+	var mapping <-chan string
 	if p.endpoints != nil {
 		mapping = p.endpoints.mapped
 	}
@@ -787,8 +787,12 @@ func (m *directManager) sendCandidates(p *directPeer, config directSignal, initi
 			return
 		case <-gathered:
 			gathered = nil
-		case mapped = <-mapping:
-			mapping = nil
+		case candidate, ok := <-mapping:
+			if ok {
+				mapped = append(mapped, candidate)
+			} else {
+				mapping = nil
+			}
 		case <-changed:
 		case <-deadline.C:
 			expired = true
