@@ -32,12 +32,14 @@ try {
     client = new RTCPeerConnection({ iceServers, iceUseIpv4: true, iceUseIpv6: false, iceUseTcp: false, iceTransportPolicy: 'relay', iceInterfaceAddresses: { udp4: '127.0.0.1' }, turnTlsOptions: { ca, rejectUnauthorized: true } });
     const channel = client.createDataChannel('codex-files', { protocol: 'files-v1', ordered: true }); let echoed = '';
     channel.onMessage.subscribe(data => { echoed = data.toString(); });
-    bridge = createRTCBridge({ address: '127.0.0.1', iceServers, relay, turnCa: ca, serviceOnly: true, valid: () => true, closed: () => {},
+    bridge = createRTCBridge({ address: '127.0.0.1', iceServers, relay, turnCa: ca, answerTrickle: transport === 'tls', serviceOnly: true, valid: () => true, closed: () => {},
       connectFiles: value => { value.onMessage.subscribe(data => value.send(data)); return { close() {} }; } });
     await client.setLocalDescription(await client.createOffer());
     assert(client.localDescription.sdp.includes('typ relay'), transport + ' allocation missing');
     assert(!client.localDescription.sdp.includes('typ host'), 'forced relay exposed a host');
-    await client.setRemoteDescription(await bridge.answer(rtcOffer(client.localDescription, { relay })));
+    const answer = await bridge.answer(rtcOffer(client.localDescription, { relay }));
+    if (transport === 'tls') assert.match(answer.sdp, /^a=candidate:.* typ relay/m);
+    await client.setRemoteDescription(answer);
     await until(() => channel.readyState === 'open', transport + ' relay DTLS/SCTP did not open');
     assert.equal(client.iceTransports[0].connection.nominated.localCandidate.type, 'relay');
     channel.send('forced-relay-' + transport);

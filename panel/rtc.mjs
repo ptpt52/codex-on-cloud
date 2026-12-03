@@ -65,7 +65,8 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
         if (ended || !valid()) throw new Error('连接控制权已变化');
         let answer;
         if (answerTrickle && ice.iceServers.length) {
-          localTrickle = createRTCAnswerTrickle({ peer: pc, hints: localHint, ipv6: !!ipv6Address, authorized });
+          const waitForRelay = iceServers.some(server => [server.urls].flat().some(url => /^turns?:/.test(url)));
+          localTrickle = createRTCAnswerTrickle({ peer: pc, hints: localHint, ipv6: !!ipv6Address, waitForRelay, authorized });
           answer = await localTrickle.answer();
         } else {
           await pc.setLocalDescription(await pc.createAnswer());

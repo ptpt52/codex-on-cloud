@@ -14,6 +14,27 @@ const noCandidates = sdp => sdp.split(/\r?\n/).filter(line => !line.startsWith('
 const empty = { end: true, candidates: [] };
 const post = (app, path, body, headers) => app.request(path, { method: 'POST', body, headers });
 
+test('a managed TURN allocation can finish after the short STUN window and still appear in the first answer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const done = Promise.withResolvers();
+  const relay = 'candidate:r 1 udp 123 127.0.0.1 49160 typ relay';
+  let notify, applied = false;
+  const transport = { gatheringState: 'gathering', getLocalCandidates: () => [{ candidate: relay }],
+    onIceCandidate: { subscribe(callback) { notify = callback; return { unSubscribe() {} }; } } };
+  const peer = { iceTransports: [transport], gatherCandidates: () => done.promise, createAnswer() {},
+    setLocalDescription() { applied = true; }, localDescription: { type: 'answer', sdp: 'a=' + relay } };
+  const window = createRTCAnswerTrickle({ peer, authorized: () => true, waitForRelay: true });
+  t.after(() => window.close());
+  const pending = window.answer();
+  notify({ type: 'host' });
+  t.mock.timers.tick(6500); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(applied, false);
+  notify({ type: 'relay' });
+  assert.match((await pending).sdp, / typ relay/);
+  done.resolve();
+  assert.deepEqual(await window.read(), { candidates: [], end: true });
+});
+
 test('answer retries replay a bounded snapshot and keep address hints within the initial generation budget', async t => {
   const done = Promise.withResolvers(), first = candidate('10.0.0.1');
   let locals = [candidate('10.0.0.2', 47001), first];

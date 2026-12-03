@@ -23,21 +23,23 @@ const candidateLines = sdp => sdp.split(/\r?\n/).filter(line => line.startsWith(
 // The authenticated browser can read a final snapshot independently of its
 // upload batches. A lost response may still be pending at the proxy when
 // its single retry arrives. Both reads share the same deadline and snapshot.
-export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('hex'), hints, ipv6, authorized }) {
+export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('hex'), hints, ipv6, waitForRelay = false, authorized }) {
   const transport = peer.iceTransports[0];
   const done = Promise.withResolvers();
-  const deadline = performance.now() + WINDOW_MS;
-  const timer = setTimeout(done.resolve, 5500).unref();
   const expanded = sdp => candidateLines(withHintCandidates({ sdp }, hints, { ipv6 }).sdp);
-  let initial, remaining, snapshot, reads = 0, closed = false;
+  let initial, remaining, snapshot, deadline, timer, reads = 0, closed = false;
   return {
     id,
     async answer() {
       // In the pinned werift the public gatherer starts synchronously. Applying
       // the answer while it is gathering starts ICE/DTLS on the first pair.
       const first = Promise.withResolvers();
-      const listener = transport.onIceCandidate.subscribe(first.resolve);
-      const headStart = setTimeout(first.resolve, 80).unref();
+      const listener = transport.onIceCandidate.subscribe(candidate => {
+        if (!waitForRelay || candidate?.type === 'relay') first.resolve();
+      });
+      // A TCP/TLS TURN allocation can outlive the late-candidate read. Keep
+      // the relay in the initial answer when this node supplies TURN.
+      const headStart = waitForRelay ? undefined : setTimeout(first.resolve, 80).unref();
       try {
         const gathering = peer.gatherCandidates();
         void gathering.then(done.resolve, done.resolve);
@@ -50,6 +52,8 @@ export function createRTCAnswerTrickle({ peer, id = randomBytes(16).toString('he
       if (transport.gatheringState === 'complete') return description;
       initial = new Set(expanded(description.sdp));
       remaining = Math.max(0, RTC_REMOTE_CANDIDATES - candidateLines(description.sdp).length);
+      deadline = performance.now() + WINDOW_MS;
+      timer = setTimeout(done.resolve, 5500).unref();
       return { ...description, answerPending: true };
     },
     async read() {
