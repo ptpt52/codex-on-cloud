@@ -1,27 +1,32 @@
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { Message, methods, classes, parseMessage } from 'werift';
 
 const [mode, serverPid, clientPid, binary] = process.argv.slice(2), children = [];
-const stun = dgram.createSocket('udp4'); let requests = 0;
-let firstDelayedProbe;
-stun.on('message', (bytes, peer) => {
-  if (++requests > 128 || bytes.length > 2048) return;
-  const request = parseMessage(bytes);
-  if (request?.messageClass !== classes.REQUEST || request.messageMethod !== methods.BINDING) return;
-  const response = new Message(methods.BINDING, classes.RESPONSE, request.transactionId)
-    .setAttribute('XOR-MAPPED-ADDRESS', [peer.address, peer.port]).addFingerprint();
-  if ((mode === 'go-late' && peer.address === '12.0.0.2') || (mode === 'browser-late' && peer.address === '11.0.0.2')) {
-    firstDelayedProbe ??= performance.now();
-    const delay = 2000 - (performance.now() - firstDelayedProbe);
-    if (delay > 0) { setTimeout(() => stun.send(response.bytes, peer.port, peer.address), delay).unref(); return; }
-  }
-  stun.send(response.bytes, peer.port, peer.address);
-});
-stun.bind(3478, '13.0.0.1'); await once(stun, 'listening');
+const stunSockets = [];
+let requests = 0, firstDelayedProbe;
+async function startStun(address, port) {
+  const stun = dgram.createSocket('udp4');
+  stunSockets.push(stun);
+  stun.on('message', (bytes, peer) => {
+    if (++requests > 128 || bytes.length > 2048) return;
+    const request = parseMessage(bytes);
+    if (request?.messageClass !== classes.REQUEST || request.messageMethod !== methods.BINDING) return;
+    const response = new Message(methods.BINDING, classes.RESPONSE, request.transactionId)
+      .setAttribute('XOR-MAPPED-ADDRESS', [peer.address, peer.port]).addFingerprint();
+    if (port === 3478 && ((mode === 'go-late' && peer.address === '12.0.0.2') || (mode === 'browser-late' && peer.address === '11.0.0.2'))) {
+      firstDelayedProbe ??= performance.now();
+      const delay = 2000 - (performance.now() - firstDelayedProbe);
+      if (delay > 0) { setTimeout(() => stun.send(response.bytes, peer.port, peer.address), delay).unref(); return; }
+    }
+    stun.send(response.bytes, peer.port, peer.address);
+  });
+  stun.bind(port, address); await once(stun, 'listening');
+}
 function worker(pid, args, env = {}) {
   const child = spawn('nsenter', ['-t', pid, '-n', '--', ...args], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   children.push(child); let stderr = '', size = 0, stage = 'startup';
@@ -38,6 +43,7 @@ function worker(pid, args, env = {}) {
 }
 let server, client;
 try {
+  await startStun('13.0.0.1', 3478);
   server = worker(serverPid, [process.execPath, 'test/rtc-nat-peer.mjs', 'answer', mode]);
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error('answer worker startup timeout: ' + server.error())), 10000);
@@ -58,7 +64,9 @@ try {
         mappedUpdate ||= value.candidates.some(line => line.includes('12.0.0.2 45100 typ srflx'));
         server.write(value);
       } else if (value.type === 'answer_read') server.write(value);
-      else if (value.type === 'done') { clearTimeout(timer); resolve(value); }
+      else if (value.type === 'done') {
+        clearTimeout(timer); client.listeners.clear(); server.listeners.clear(); resolve(value);
+      }
       else if (value.type === 'error') fail(Error(value.message));
     });
     server.listeners.add(value => {
@@ -74,6 +82,20 @@ try {
   assert.equal(result.blocked === true, mode === 'blocked');
   if (mode !== 'blocked') assert.equal(result.bytes, 262144);
   console.log(`✓ actual isolated Linux SNAT: ${mode}; ${result.bytes || 0} encrypted bytes; ${requests} STUN queries`);
+  const expected = { browser: 'stable', 'go-late': 'destination-dependent', blocked: 'unknown' }[mode];
+  if (expected) {
+    await startStun('13.0.0.1', 3479); await startStun('13.0.0.2', 3479);
+    const args = ['-t', clientPid, '-n', '--', process.execPath, 'scripts/diagnose-nat.mjs', '--json',
+      '--stun', 'stun:13.0.0.1:3479', '--stun', 'stun:13.0.0.2:3479'];
+    const { stdout } = await promisify(execFile)('nsenter', args, { timeout: 8000, maxBuffer: 4096 }).catch(error => {
+      if (expected === 'unknown' && error.code === 2) return error;
+      throw error;
+    });
+    const observed = JSON.parse(stdout);
+    assert.equal(observed.mapping, expected);
+    assert.equal(observed.replies, expected === 'unknown' ? 1 : 2);
+    console.log(`✓ two STUN destinations: ${observed.mapping} (${observed.replies}/2 replies)`);
+  }
 } finally {
   // A final rtc_status can arrive after the Go worker has reported success.
   // Stop relaying before ending stdin; cleanup must not write to ended pipes.
@@ -84,5 +106,5 @@ try {
     const timer = setTimeout(() => child.kill('SIGKILL'), 3000);
     child.once('exit', () => { clearTimeout(timer); resolve(); });
   })));
-  stun.close();
+  for (const stun of stunSockets) stun.close();
 }

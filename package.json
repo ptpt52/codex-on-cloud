@@ -40,6 +40,7 @@
     "test:selfhost:edge": "node test/selfhost-edge-native.mjs",
     "test:turn": "node test/turn-native.mjs",
     "test:rtc:nat": "node test/rtc-nat-native.mjs",
+    "diagnose:nat": "node scripts/diagnose-nat.mjs",
     "test:forward:entry": "node test/forward-entry-native.mjs",
     "test:native": "node test/native-smoke.mjs",
     "test:display": "node test/terminal-native.mjs",

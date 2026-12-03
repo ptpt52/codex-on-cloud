@@ -109,7 +109,7 @@ unshare --user --map-root-user --net -- sh -ec '
 | `test:turn` | 真实 coturn，UDP / TCP / TLS 控制与强制 relay 数据往返 | 不代表真实云安全组、运营商及节点网络已打通 |
 | `test:forward:entry` | 真实 Go 助手通过完整节点路径传输 TCP | 桌面管理为夹具，不代表真实 FRP 和生产中心验收 |
 | `test:forward:agents` | 两个真实 Linux 助手、TCP、回环 WS、Pion / werift 直连、规则隔离及面板重启恢复 | 桌面管理为夹具，不代表真实 USB 串口、Windows / Mac 或公网验收 |
-| `test:rtc:nat` | 隔离 Linux SNAT、防火墙、STUN、Chrome / werift 与真实 Go / Pion，校验加密字节往返及 UDP 封锁 | 不代表物理路由器、对称 NAT、运营商 CGNAT 或生产入口验收 |
+| `test:rtc:nat` | 隔离 Linux SNAT、防火墙、STUN、Chrome / werift 与真实 Go / Pion。覆盖两个局域网中仅次网卡可解析 mDNS、双向候选延迟两秒、加密字节往返、UDP 封锁及两个目的地址的映射诊断 | 物理路由器、运营商网络和生产入口需单独验收 |
 | 原生显示、指针与恢复检查 | 隔离 Xvfb／x11vnc／noVNC；部分测试需 systemd | 不应对生产桌面注入故障 |
 
 真实 Worker 检查：
