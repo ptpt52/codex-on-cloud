@@ -1,5 +1,7 @@
 # 端口映射协议与发布边界
 
+**简体中文** · [English](forward-protocol.en.md)
+
 用户流程见[固定八个助手](forward.md)，设备参数见[串口接入](serial.md)。使用固定槽位 v2 配置，普通升级保留已有 v2 key 和规则；更早格式需显式全新部署，不提供旧配对入口。
 
 ## 固定槽位与 key
@@ -16,7 +18,7 @@ key 是 `COCA2.` 加 base64url JSON，包含版本 2、完整服务器入口、�
 
 ## 助手管理与规则运行
 
-助手通过 `/forward/agent` WSS、`codex-agent-v2`、`Authorization: Bearer agentId.secret` 和 32 位随机 `X-Codex-Agent-Instance` 接入。一个槽位同时只接受一个进程；另一进程的新连接返回 409，不终止旧连接；同一实例在旧连接尚未释放时收到可重试的 `resume_busy`，等待后再连接。`agent-ready` 和 `rules` 使用版本 2，管理链路只传配置、清单及结果，不传业务字节。
+助手通过 WSS 连接 `/forward/agent`，使用 `codex-agent-v2` 子协议，并发送 `Authorization: Bearer agentId.secret` 请求头。另一个请求头 `X-Codex-Agent-Instance` 用来标识当前进程，值为 16 个随机字节编码成的 32 个十六进制字符。每个槽位同时只接受一个进程。另一进程尝试连接时会收到 409，原连接继续工作。同一实例重连时，如果旧连接尚未释放，会收到 `resume_busy`，稍后可以重试。`agent-ready` 和 `rules` 使用版本 2。管理链路只传送配置、清单和结果，业务数据走独立通道。
 
 每条启用规则获独立、短时的运行授权，绑定规则版本、映射 ID、方向、监听端口和固定目标。助手在 `/forward/helper` 认证，原映射恢复经 `/forward/resume`；协商 `poolProtocol: 1` 后业务数据使用下述共享传输，未协商时保留 `/forward/data` 和独立 peer。凭据仅在控制台与助手内存，不发给网页。握手必须匹配下发配置，不能改变目标、重复消费授权或重发旧数据。单进程用有界协程管理多规则，修改只取消并重建这一条；失败规则最多每十五秒重试，其余规则继续。
 

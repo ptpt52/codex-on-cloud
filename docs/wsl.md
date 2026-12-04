@@ -1,5 +1,7 @@
 # Windows WSL 部署
 
+**简体中文** · [English](wsl.en.md)
+
 服务端在 WSL 的 Linux 环境中运行，Windows 浏览器作为客户端。需要启用 systemd，并使用普通 Linux 用户和满足要求的 Node.js；工作区模式和入口仍按[部署组合](deployment.md)选择。
 
 ## 先启用 systemd

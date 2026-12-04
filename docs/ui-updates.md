@@ -1,5 +1,7 @@
 # 前端更新与版本配套
 
+**简体中文** · [English](ui-updates.en.md)
+
 日常升级使用[维护指南](operations.md)中的 `git pull --ff-only` 与 `npm run deploy`。只有静态界面变更时，可以只发布前端：
 
 ```sh

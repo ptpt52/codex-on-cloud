@@ -1,5 +1,7 @@
 # 首次部署的工具与依赖
 
+**简体中文** · [English](node-prerequisites.en.md)
+
 在准备部署的 Linux 节点上，以普通用户执行。推荐 Ubuntu 24.04；需要 systemd 用户服务，Windows 请先按 [WSL 指引](wsl.md)准备。
 
 ## 先核对现有工具

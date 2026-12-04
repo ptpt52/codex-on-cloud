@@ -1,5 +1,7 @@
 # 测试与验证
 
+**简体中文** · [English](verification.en.md)
+
 本页说明如何验证自己的代码和部署，不提供跨环境通用的“已通过”结论。测试结果以当前提交、实际环境和 [CI 配置](../.github/workflows/check.yml)为准；历次结果在[历史记录](archive/verification.md)。
 
 ## 开发检查

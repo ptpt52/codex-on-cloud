@@ -1,5 +1,7 @@
 # 部署配置清单
 
+**简体中文** · [English](deployment-config.en.md)
+
 服务器配置保存在项目根目录 `.env`，由 `npm run setup` 首次生成；已有文件在重复部署时保留。进程环境变量优先于 `.env`。示例见 [`.env.example`](../.env.example)。密钥单独保存在 `secrets/`，不要提交真实配置、凭据、工作目录或运行状态。
 
 ## 终端数量

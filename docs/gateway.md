@@ -1,5 +1,7 @@
 # 固定域名网页切换节点
 
+**简体中文** · [English](gateway.en.md)
+
 固定入口由自己的 Cloudflare Worker 提供，每台机器保留独立 Tunnel 和后端域名。浏览器在 `/__nodes/` 查看并选择节点；网关检查就绪后更新默认路由，原任务留在原机器。
 
 桌面与纯终端节点可混合接入。登记和日常切换不读取 `cf_token`，不修改 DNS；首次创建 Worker、Tunnel 和域名仍需要账户权限。

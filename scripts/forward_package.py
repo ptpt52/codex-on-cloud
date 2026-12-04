@@ -53,6 +53,7 @@ def package_bytes(data, arch):
     chip = "Apple Silicon（M 系列）" if arch == "darwin-arm64" else "Intel"
     folder = "codex-cloud-forward-macos-" + arch.split("-")[1]
     readme = f'''Codex Cloud TCP 端口映射助手 — Mac {chip}
+简体中文在前，英文版见下文。 / For English, see “Using the Mac helper” below.
 
 需要 macOS 12 或更新版本。无需安装 Go、Node.js 或 Python。
 解压后双击 Start.command，保持终端窗口打开，粘贴对应节点“助手1”至“助手8”页面中显示的 key。
@@ -86,6 +87,51 @@ SSH 等服务的账号和主机指纹仍由原客户端验证，本助手不保�
 Ctrl+C 或关闭终端窗口停止助手及其映射；网页“重新生成 key”会撤销旧 key 并断开该助手，规则保留，其他助手不受影响。
 助手只在内存使用 key 和运行凭据，不设置自启动、不安装服务、不保存流量日志。
 节点私有配置保存八个 key，管理员可随时复制、单独刷新；普通部署不换 key。
+
+Using the Mac helper — Codex Cloud Forward ({'Apple Silicon' if arch == 'darwin-arm64' else 'Intel'})
+
+You need macOS 12 or later. The helper runs without Go, Node.js or Python.
+Unzip the download and double-click Start.command. Leave its Terminal window open.
+Paste the key shown for the matching slot (助手1–助手8) on your workstation.
+One helper process can handle several TCP or serial rules on one computer. Each of
+the eight slots has its own key. If that key is in use, a second instance cannot take over.
+The helper reports available serial ports, interface names and IPv4 addresses to the
+authorized node. Use the web page to refresh the list or enter a serial port manually.
+You can also run ./codex-cloud-forward from this folder in Terminal. The key specifies
+the node URL and identity. One-time pairing codes, --server and --allow-reverse are
+unsupported. Use --version for the build and --licenses for third-party notices.
+
+If macOS says it cannot verify codex-cloud-forward, check the download source and
+compare the ZIP's SHA256 with the value on the workstation. After your first attempt
+to open it, choose Done or Cancel. In System Settings → Privacy & Security, scroll
+down to Security, find the blocked helper and choose Open Anyway. Confirm the system
+prompt, then open Start.command again. macOS may also ask you to approve Start.command.
+If Open Anyway is missing, try opening codex-cloud-forward in the extracted folder
+first, then revisit Settings. Apple's instructions: https://support.apple.com/en-us/102445
+This download has no Developer ID distribution signature or Apple notarization.
+The Apple Silicon executable has a Go linker ad-hoc signature. Keep system security
+checks enabled. Allow local network access if you want to discover direct LAN paths.
+
+In forward mode the helper listens on 127.0.0.1 and the node connects to the target.
+In reverse mode the node listens on its own 127.0.0.1 and the helper connects to a
+configured local or LAN device. This long-lived key lets the node configure access to
+networks and serial ports reachable from this computer. The helper displays the control
+node and its rules. In the browser, use “复制连接信息” (Copy connection details) for the
+current port, entry point and examples. Your SSH client still checks the server's host
+key and handles login. The helper does not store device passwords or private keys.
+
+The node keeps the rules when the page closes, the screen locks, control changes hands,
+or you sign out. Changing, disabling or deleting a rule closes only that rule's existing
+connections. Healthy data connections can survive a control reconnect. Lost TCP or serial
+bytes are never replayed. After a node restart the helper restores its rules with the
+same key. Applications open new TCP connections as needed.
+
+Press Ctrl+C or close the Terminal window to stop the helper and its mappings. Choosing
+“重新生成 key” (Regenerate key) revokes this slot's old key and disconnects its helper.
+The slot keeps its rules, and other helpers continue running. The helper holds its key
+and runtime credentials in memory. It does not install a service, enable autostart or
+log traffic. The node stores its eight keys privately. Administrators can copy or rotate
+them individually; routine deployments retain them.
 '''.encode("utf-8")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:

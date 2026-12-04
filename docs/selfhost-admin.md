@@ -1,5 +1,7 @@
 # 自建中心的首页与节点管理
 
+**简体中文** · [English](selfhost-admin.en.md)
+
 本页面向中心管理员。先完成[中心安装](selfhost-server.md)，再从首页进入管理页，为各节点创建授权。[节点接入与恢复](selfhost-node.md)在节点自己的机器执行。
 
 示例域名为 `desk.example.com`，请替换为自己的域名。中心管理员密码位于中心服务器 `/etc/codex-selfhost/admin_password`；它与节点工作台密码、节点接入 key、屏幕锁密码分别管理。

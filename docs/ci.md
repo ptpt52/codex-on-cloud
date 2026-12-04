@@ -1,5 +1,7 @@
 # 自动检查
 
+**简体中文** · [English](ci.en.md)
+
 [工作流](../.github/workflows/check.yml)在推送 master、Pull Request 和手动触发时运行；相同分支的新运行取消旧运行。结果属于具体提交，不从本地检查或历史部署推断当前 CI 已通过。
 
 ## 作业与范围

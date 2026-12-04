@@ -2,6 +2,8 @@
 
 # Cloady 免费容器的纯终端部署
 
+**简体中文** · [English](cloady.en.md)
+
 可以在 Cloady 的 Void Linux 容器中运行本项目的 `terminal` 模式，不安装 Codex CLI、图形桌面或 noVNC。容器不是带 systemd 的虚拟机；仓库的 `npm run deploy` / `native:install` 仍面向 systemd 用户服务，不能直接用于此模板。本次容器通过单独配置的 runit 服务运行原有后台，没有伪造 Codex 命令或修改 Codex 配置。
 
 ## 组件与目录

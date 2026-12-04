@@ -1,4 +1,6 @@
-# Windows 助手的 Code signing policy
+# Windows 助手代码签名政策
+
+**简体中文** · [English](windows-signing.en.md)
 
 此政策适用于 Codex Cloud Forward 的 Windows x64 和 ARM64 端口映射助手。带公开签名的版本通过本仓库的 `forward-windows-<完整 Git 提交>` Release 分发。只有出现对应 Release 且文件验签通过，才能把该版本视为项目签名版。节点本地编译的 EXE 默认没有公开签名。[项目 Releases](https://github.com/ptpt52/codex-on-cloud/releases)
 
@@ -62,7 +64,9 @@ npm run verify:deployment -- --forward
 
 节点核对清单摘要、完整 Git 提交、两个文件的架构及签名后字节，再将它们与本节点的两个 Mac 包一同发布。验收命令核对已发布的 EXE 与随包保存的签名发布清单。漏配摘要、文件损坏或新提交尚无签名包时，当前发布仍可下载。更新时替换暂存目录中的三份文件并更新摘要。管理员确实需要恢复本地无签名构建时，可显式设置 `FORWARD_WINDOWS_RELEASE=local` 并重新构建。不同节点可复用同一份 Windows EXE，各节点继续使用自己的授权 key。请从实际节点下载并在 Windows 核对发布者。
 
-## Privacy policy
+<a id="privacy-policy"></a>
+
+## 隐私政策
 
 用户主动输入工作台签发的授权 key 后，助手连接其中指定的节点，报告网卡及本机串口清单，按该节点下发的授权规则传输 TCP 或串口数据。启用直连探测时会向节点配置的 STUN 服务发送地址探测。退出进程会结束映射，助手不保存授权 key 或转发内容日志。Windows 助手是独立 EXE，退出后可直接删除。[端口映射使用说明](forward.md)
 

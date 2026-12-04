@@ -1,12 +1,14 @@
 # Codex on Cloud
 
-把自己的 Linux 主机变成浏览器工作台，在电脑、平板或手机上使用终端、图形桌面和 Codex。任务运行在节点主机上，关闭网页或网络重连后继续保留；重新连接不会自动提交提示词或审批。
+**简体中文** · [English](README.en.md)
+
+把自己的 Linux 主机变成浏览器工作台，在电脑、平板或手机上使用终端、图形桌面和 Codex。关闭网页或网络断开时，任务仍在主机上运行。重新连接后可以接着工作，之前的提示词和审批决定也不会重复提交。
 
 项目以普通 Linux 用户运行，无需 Docker，每套工作台面向一位管理员。每位部署者使用自己的主机、域名、账户和凭据，部署不依赖作者的服务。
 
 ## 先选择模式和入口
 
-先选工作区模式，再选访问入口，可按需增加文件中转、屏幕锁、临时账号、TCP / 串口映射和 WebRTC。
+先选工作区模式，再选访问入口。两种模式都自带文件中转，屏幕锁、临时账号、TCP／串口映射和 WebRTC 可按需启用。
 
 | 工作区模式 | 提供的能力 |
 | --- | --- |
@@ -73,7 +75,7 @@ ssh -N -L 36080:127.0.0.1:36080 user@your-server
 
 [使用工作台](docs/usage.md) · [文件中转](docs/files.md) · [访问权限](docs/access.md) · [端口映射](docs/forward.md) · [日常维护](docs/operations.md)
 
-Windows 端口映射助手的发布者、数字签名核验和自建节点接入见 [Code signing policy](docs/windows-signing.md)。
+Windows 助手的[代码签名政策](docs/windows-signing.md)说明了如何核对发布者和数字签名，以及怎样在自己的节点上分发签名包。
 
 粘贴与 Enter 分开操作，终端粘贴使用 Ctrl+Shift+V。普通更新保留任务宿主；面板重启后，助手按已保存规则重建映射，旧 TCP 由客户端重连。仅前端资源更新可热发布，文档变更无需重启服务。
 
@@ -97,4 +99,4 @@ Windows 端口映射助手的发布者、数字签名核验和自建节点接入
 
 人工执行使用同一份清单。仓库指引能减少遗漏，但不能保证所有 AI 都会自动读取，也不能代替目标设备和实际网络验收。
 
-[完整文档目录](docs/README.md) · [配置参考](docs/deployment-config.md) · [架构与安全边界](docs/architecture.md) · [测试与验证](docs/verification.md)
+[完整文档目录](docs/README.md) · [配置参考](docs/deployment-config.md) · [架构与安全边界](docs/architecture.md) · [测试与验证](docs/verification.md) · [许可证](docs/licenses.md)

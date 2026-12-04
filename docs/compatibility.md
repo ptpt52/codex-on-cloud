@@ -1,5 +1,7 @@
 # 浏览器兼容性验收
 
+**简体中文** · [English](compatibility.en.md)
+
 兼容性以当前提交、锁定的 Playwright、实际浏览器和测试环境为准。历史 Chrome / Firefox / WebKit 版本和某次通过数量不作为当前兼容性承诺；旧结果保存在[验证归档](archive/verification.md)。
 
 ## 自动化矩阵

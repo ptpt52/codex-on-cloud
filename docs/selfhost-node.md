@@ -1,5 +1,7 @@
 # 自建中心的节点接入与恢复
 
+**简体中文** · [English](selfhost-node.en.md)
+
 本页面向节点部署者：中心服务器已由管理员按[中心部署](selfhost-server.md)安装，自己只需要安装工作台并接入。桌面、终端、Codex 登录和工作区始终保留在节点机器上。
 
 先准备[节点工具与依赖](node-prerequisites.md)，安装目录使用普通字母、数字和连字符，避免 `%`、`$` 等会被 systemd 解释的字符。在节点仓库根目录以普通 Linux 用户执行。不要用 sudo 运行节点的 npm 命令；`--install-deps` 与 `--enable-linger` 会在需要时单独使用 sudo。

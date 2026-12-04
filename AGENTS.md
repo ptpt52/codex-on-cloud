@@ -1,25 +1,28 @@
-# Project instructions
+# 项目维护约定
 
-This is a single-user browser desktop for Codex, running natively as the host user.
+**简体中文** · [English](AGENTS.en.md)
 
-- Keep browser lifetime, panel lifetime and desktop process lifetime separate.
-- Never restart the desktop because there are no viewers. Never resubmit prompts or approval decisions after reconnect.
-- Bind the panel and helper to loopback. VNC uses a private Unix socket, never a public TCP listener.
-- Keep the virtual display, Xauthority, XFCE settings and tmux socket separate from the physical desktop.
-- Desktop helpers accept fixed actions; never interpolate user input into shell commands.
-- Authenticate HTTP and WebSocket paths. Preserve Host, Origin and CSRF checks.
-- Never put real credentials, auth caches, workspace files or runtime state in Git.
-- Preserve the separate paste and Enter actions. Terminal paste uses Ctrl+Shift+V.
-- New persistent paths, queues, uploads and logs need explicit resource bounds.
-- Pin application versions. Recovery must not silently upgrade dependencies or modify the user's Codex configuration.
-- Run npm run check, npm test and npm run test:desktop for relevant backend changes. Use npm run test:browser for browser behavior changes.
-- Distinguish mock-backed tests from actual Xvfb/x11vnc/noVNC/Codex/Cloudflare deployment checks.
+这套浏览器工作台供一位用户使用。Codex 和桌面进程都在主机上以该用户身份运行。
 
-## Deployment tasks
+- 分别管理浏览器、面板和桌面进程的生命周期。
+- 所有查看器都断开时，桌面继续运行。重新连接时绝不重发提示词或审批决定。
+- 面板和 helper 只监听回环地址。VNC 使用私有 Unix 套接字，禁止监听公网 TCP 端口。
+- 工作台使用独立的虚拟显示、Xauthority、XFCE 设置和 tmux 套接字，与物理桌面隔离。
+- 桌面 helper 只接受预定义动作，禁止把用户输入拼入 shell 命令。
+- HTTP 和 WebSocket 路径都要认证，保留 Host、Origin 和 CSRF 检查。
+- 真实凭据、认证缓存、工作区文件和运行状态不得进入 Git。
+- 粘贴和按 Enter 是两个独立动作。终端粘贴使用 Ctrl+Shift+V。
+- 新增持久化存储、队列、上传和日志时，明确设置资源上限。
+- 固定应用版本。故障恢复期间不得静默升级依赖或修改用户的 Codex 配置。
+- 修改相关后端代码时运行 `npm run check`、`npm test` 和 `npm run test:desktop`。浏览器行为有改动时运行 `npm run test:browser`。
+- 在验证结果中写明哪些测试使用模拟组件，哪些实际运行了 Xvfb、x11vnc、noVNC、Codex 或 Cloudflare。
+- 项目文档使用简体中文作为默认版本，英文版放在同一目录，以 `.en.md` 结尾。更新时同步两版的步骤和示例，保留页首的语言切换链接，正文链接优先指向同种语言的页面。
 
-- Read [the deployment checklist](docs/deployment-checklist.md), then the guide for the selected entry. It applies to human and AI deployments alike.
-- Identify the role (workstation node or self-hosted center), workspace mode, final entry, and whether forwarding helpers are required. Reuse an existing deployment's configuration; ask only for missing choices or external credentials. Never print credentials into chat or logs.
-- A successful `npm run deploy` does not imply helper packages exist. If TCP/serial helpers are requested, finalize node registration and its full entry path before building. Use `--build-forward` for an already-finalized entry, or `npm run build:forward` after joining a gateway/center. Verify all four downloadable artifacts belong to that entry and the intended build; preserve existing v2 keys and rules.
-- Environment checks, active services, and a center homepage are not deployment acceptance. Verify the actual node's `/readyz`, expected node identity, login, and every selected feature. Report missing or untested steps explicitly instead of declaring full success.
-- Run `npm run verify:deployment` after node updates; use `-- --forward` when helpers are required and `-- --login` for explicit account verification. Centers use the center command in [deployment verification](docs/deployment-verification.md). For machine output use `npm run --silent verify:deployment -- --json`. Exit 0 covers automatic checks only; complete and report the remaining manual checklist items.
-- Keep deployment instructions and acceptance criteria in the shared checklist and linked guides. New browser modules also need the UI asset registry and offline shell list; changing the backend asset registry requires a panel update, not just a UI reload.
+## 部署任务
+
+- 先读[部署检查清单](docs/deployment-checklist.md)，再读所选入口的指南。人工和 AI 部署使用同一份清单。
+- 确认机器角色（工作台节点或自建中心）、工作区模式、最终入口，以及是否需要端口映射助手。已有部署沿用现有配置，只询问缺失的选择或外部凭据。禁止将凭据输出到聊天或日志。
+- 单独执行 `npm run deploy` 成功后，仍需核对助手包。需要 TCP 或串口助手时，先完成节点注册并确定完整入口。入口已确定可使用 `--build-forward`；刚加入网关或中心则运行 `npm run build:forward`。验证四个可下载的包均对应目标入口和指定构建，保留已有 v2 key 和规则。
+- 验收必须检查实际节点的 `/readyz`、预期节点身份、账号登录和每项已选功能。只查环境、进程状态或中心首页不足以验收。逐项报告缺失或未经验证的步骤。
+- 节点更新后运行 `npm run verify:deployment`。需要助手时增加 `-- --forward`，明确验证账号时增加 `-- --login`。中心使用[部署后验收](docs/deployment-verification.md)中的中心命令。机器读取 JSON 时运行 `npm run --silent verify:deployment -- --json`。退出码 0 表示自动检查通过，仍须完成并报告人工检查项。
+- 部署步骤和验收标准统一维护在共用清单及其链接的指南中。新增浏览器模块还要更新界面资源注册表和离线外壳清单。修改后端资源注册表后需要更新面板进程，仅刷新界面无法加载这项改动。

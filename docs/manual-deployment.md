@@ -1,5 +1,7 @@
 # 逐步手动部署工作台节点
 
+**简体中文** · [English](manual-deployment.en.md)
+
 本页把 `npm run deploy` 的基础安装拆开，供希望逐步执行、检查每一步结果的部署者使用。适用于**新工作台节点**；已有部署按[维护指南](operations.md)更新，自建中心服务器按[中心部署](selfhost-server.md)安装。
 
 系统包命令以 Ubuntu 24.04 为例；其他 Linux 发行版需自行准备等价组件和可用的 systemd 用户服务。

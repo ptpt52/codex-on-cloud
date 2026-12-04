@@ -1,5 +1,7 @@
 # 纯网页终端模式
 
+**简体中文** · [English](terminal-only.en.md)
+
 `--mode terminal` 在新部署中省去图形栈，保留网页终端、多终端、历史、文件中转和 TCP 映射。它可组合本机／SSH、单节点 Tunnel、Cloudflare 网关或自建中心入口，见[部署组合](deployment.md)。
 
 ## 安装

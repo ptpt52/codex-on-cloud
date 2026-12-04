@@ -1,5 +1,7 @@
 # X-Wrt / OpenWrt 上的 CF IP 延迟排序
 
+**简体中文** · [English](cf-latency.en.md)
+
 独立脚本：[scripts/cf-latency.sh](../scripts/cf-latency.sh)。只需把这一个文件复制到路由器，不需要安装本项目的面板、Node.js 或桌面。
 
 默认抽样 256 个 Cloudflare 候选 IP，每个进行六次 TCP 443 建连探测，并发八条。最终**只按平均连接延迟升序排序**；不测速下载带宽，不自动更改 DNS、hosts、代理、防火墙或 Tunnel。探测成功次数和失败比例作为参考列，不影响排序。延迟是路由器到该入口的 TCP 建连耗时，不能直接当作浏览器到面板的应用 RTT，也不能作为 Tunnel 的 UDP 出口优选结果。
