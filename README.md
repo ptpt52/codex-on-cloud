@@ -73,6 +73,8 @@ ssh -N -L 36080:127.0.0.1:36080 user@your-server
 
 [使用工作台](docs/usage.md) · [文件中转](docs/files.md) · [访问权限](docs/access.md) · [端口映射](docs/forward.md) · [日常维护](docs/operations.md)
 
+Windows 端口映射助手的发布者、数字签名核验和自建节点接入见 [Code signing policy](docs/windows-signing.md)。
+
 粘贴与 Enter 分开操作，终端粘贴使用 Ctrl+Shift+V。普通更新保留任务宿主；面板重启后，助手按已保存规则重建映射，旧 TCP 由客户端重连。仅前端资源更新可热发布，文档变更无需重启服务。
 
 已有部署不能通过重复安装在线转换工作区模式。工作台拥有部署用户的本机权限，不提供文件系统沙箱；同一域名下的多节点必须相互信任。真实凭据、工作区和运行状态不进入 Git。

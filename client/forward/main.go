@@ -621,7 +621,10 @@ func main() {
 		return
 	}
 	if *showVersion {
-		fmt.Println("Codex Cloud Forward " + version + "\n下载入口：" + defaultServer)
+		fmt.Println("Codex Cloud Forward " + version)
+		if defaultServer != "" {
+			fmt.Println("下载入口：" + defaultServer)
+		}
 		return
 	}
 	fmt.Println("Codex Cloud TCP 端口映射助手 " + version)

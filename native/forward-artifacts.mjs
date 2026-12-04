@@ -51,9 +51,10 @@ export async function artifactSnapshot(directory, requested) {
   const files = manifest.files.filter(item => item && Object.hasOwn(FORWARD_FILES, item.arch) && item.name === FORWARD_FILES[item.arch] &&
     Number.isInteger(item.size) && item.size > 0 && item.size <= ARTIFACT_LIMITS.file && /^[a-f0-9]{64}$/.test(item.sha256) && typeof item.build === 'string' && /^[a-zA-Z0-9.+-]{1,64}$/.test(item.build));
   if (generation && (files.length !== Object.keys(FORWARD_FILES).length || new Set(files.map(item => item.build)).size !== 1)) throw Error('Incomplete or inconsistent helper generation');
-  return { generation, location, files, server: manifest.server };
+  if (manifest.windowsReleaseSHA256 !== undefined && (!generation || !/^[a-f0-9]{64}$/.test(manifest.windowsReleaseSHA256))) throw Error('Invalid Windows release digest');
+  return { generation, location, files, server: manifest.server, windowsReleaseSHA256: manifest.windowsReleaseSHA256 };
 }
-const releaseFiles = new Set([...Object.values(FORWARD_FILES), 'helper.tmp', 'package.tmp', 'manifest.json', 'manifest.json.portal-lock', 'manifest.json.portal-next-v2']);
+const releaseFiles = new Set([...Object.values(FORWARD_FILES), 'helper.tmp', 'package.tmp', 'windows-release.json', 'manifest.json', 'manifest.json.portal-lock', 'manifest.json.portal-next-v2']);
 export async function removeRelease(directory, generation) {
   if (!GENERATION.test(generation)) throw Error('Invalid helper generation');
   const path = join(directory, 'releases', generation); await artifactDirectory(path);

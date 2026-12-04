@@ -156,6 +156,10 @@ test('helpers require all four bounded artifacts, the final entry, exact local h
   const root = await temporary(t), c = config(root), deps = dependencies(c);
   let report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
   await artifacts(root, c.entry); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'pass');
+  c.env.FORWARD_WINDOWS_RELEASE = 'a'.repeat(64);
+  report = await verifyDeployment({}, deps);
+  assert.equal(report.checks.find(check => check.id === 'forward-artifacts').reason, 'helper_windows_release');
+  delete c.env.FORWARD_WINDOWS_RELEASE;
   report = await verifyDeployment({ forward: true, 'helper-build': '0.9.0+other' }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
   await artifacts(root, 'https://old.example.test/'); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
   await artifacts(root, c.entry, { badHash: true }); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');

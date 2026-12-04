@@ -10,7 +10,7 @@
 4. 下载对应电脑版本。Windows 双击 exe；Mac 解压 ZIP，双击 `Start.command`。在窗口粘贴该助手页的 key 并回车。
 5. 助手打印控制节点及规则。保持窗口打开，Ctrl+C 结束该电脑的全部映射；下次启动输入同一 key。
 
-key 包含服务器入口、完整 `/node/<slug>/` 路径及节点身份。助手不接受一次性配对码、`--server` 或 `--allow-reverse`。同一 key 同时只允许一个助手进程，后来连接被拒绝，不抢占当前助手。另一台电脑应使用另一个固定槽位。
+key 包含服务器入口、完整 `/node/<slug>/` 路径及节点身份。Windows 的同版本、同架构发布包可以用于多个节点，启动时使用所粘贴 key 的入口。助手不接受一次性配对码、`--server` 或 `--allow-reverse`。同一 key 同时只允许一个助手进程，后来连接被拒绝，不抢占当前助手。另一台电脑应使用另一个固定槽位。
 
 ## 网页管理
 
@@ -85,6 +85,8 @@ AI 应先确认命令运行位置和具体任务。提示词中的助手侧 `127
 
 网页可通过独立 WebRTC 文件通道下载助手；未准备好时最多额外等待 1.5 秒，再使用 HTTPS。每项最多 32 MiB，直传保存前验证大小和 SHA256。已开始的传输失败不自动换路重复下载，手动重试即可。下载不附加 VNC / PTY。
 
+Windows 本地编译的 EXE 默认没有公开发布者签名。项目正在准备 SignPath Foundation 开源签名申请。管理员可在有对应签名 Release 时将原件发布到节点。用户可在文件属性中查看签名，在下载列表核对 SHA256。具体步骤见 [Code signing policy](windows-signing.md)。
+
 更新节点和助手后，直连额度暂满的新 TCP 会在连接目标前改走共享 WSS。已有直连继续运行，小消息有保留额度；任何已经发出目标开启请求的连接都不会换路重试。
 
 Mac 需要 macOS 12 或更新版本：Apple M 系列选 Apple Silicon，Intel 选 Intel。包内固定包含程序、`Start.command` 和 `README.txt`，程序和启动器有执行权限。也可在解压目录运行：
@@ -107,9 +109,9 @@ npm run build:forward
 npm run build:forward -- https://desk.example.com/node/node-a/
 ```
 
-默认读取持久 `.env` 的 `PUBLIC_ORIGIN` 与 `ENTRY_BASE_PATH`。单独构建不重启工作台，客户端无需 Go、Node 或 Python。入口或助手代码变化后重新构建、下载；入口变化还需从目标节点页面复制当前 key。NAT 打洞及连接池需要使用本次更新后构建的助手；更新无需更换现有 v2 key 或规则。CF 网关也需更新，以支持 `/forward/transport` 的[助手固定节点路由](gateway.md#更新与恢复)，不能让浏览器切换改变助手归属。
+默认读取持久 `.env` 的 `PUBLIC_ORIGIN` 与 `ENTRY_BASE_PATH`。单独构建不重启工作台，客户端无需 Go、Node 或 Python。入口变化后重新发布节点下载清单，并复制目标节点的 key。同一签名 Release 的 Windows 助手可以继续使用。助手代码升级后重新下载对应构建，现有 v2 key 和规则继续有效。CF 网关也需更新，以支持 `/forward/transport` 的[助手固定节点路由](gateway.md#更新与恢复)，不能让浏览器切换改变助手归属。
 
-已有固定槽位 v2 配置普通升级保留 key 和规则，直接按上述构建 / 部署流程操作，不执行清理。HTTP / HTTPS 连接类型需要配套更新后的助手识别配置，更新节点时重新构建、下载助手。单独修改文档无需构建；助手代码或入口改变才重新构建、下载。
+已有固定槽位 v2 配置普通升级保留 key 和规则，直接按上述构建 / 部署流程操作，不执行清理。HTTP / HTTPS 连接类型需要配套更新后的助手识别配置。单独修改文档无需构建助手。
 
 ### 旧格式的显式重置
 

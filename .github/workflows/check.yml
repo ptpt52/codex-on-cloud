@@ -74,7 +74,7 @@ jobs:
       - run: npm test
       - run: npm run test:desktop
       - name: Validate the workflow
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 .github/workflows/check.yml
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 .github/workflows/*.yml
       - name: Go checks
         working-directory: client/forward
         run: |

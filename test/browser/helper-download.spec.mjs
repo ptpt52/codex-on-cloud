@@ -48,6 +48,7 @@ test('version details retain focus and expansion across automatic status refresh
   try {
     page.on('request', r => { if (new URL(r.url()).pathname === '/api/forward') reads++; });
     await login(page, item.app);
+    await expect(page.getByRole('link', { name: /Windows 签名说明/ })).toBeVisible();
     const details = page.locator('.forward-download[data-arch="windows-amd64"] details'), summary = details.locator('summary');
     await summary.focus(); await page.keyboard.press('Enter'); await expect(details).toHaveAttribute('open', '');
     const previous = reads; await expect.poll(() => reads, { timeout: 8000 }).toBeGreaterThan(previous);

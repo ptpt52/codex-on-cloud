@@ -16,6 +16,7 @@ const FAILURE_REASONS = Object.freeze({
   not_ready: '入口、任务宿主或文件服务尚未就绪。', ui_mismatch: '实际入口界面与当前仓库版本不一致。',
   backend_mismatch: '后台组件未加载当前源码，或运行版本无法核验。',
   helper_manifest: '助手清单不完整、构建混用或最终入口不匹配。', helper_hash: '助手文件大小或 SHA256 不匹配。', helper_build: '助手构建不是指定版本。',
+  helper_windows_release: 'Windows 助手与节点配置的已验签 Release 不一致。',
 });
 const NETWORK_REASONS = Object.freeze({ ABORT_ERR: '请求达到 6 秒期限或已中止。', ETIMEDOUT: '网络请求超时。', ECONNREFUSED: '目标拒绝连接。', ECONNRESET: '连接被重置。', ENOTFOUND: '域名解析失败。', EAI_AGAIN: '域名解析暂时不可用。', CERT_HAS_EXPIRED: 'HTTPS 证书已过期。', DEPTH_ZERO_SELF_SIGNED_CERT: 'HTTPS 自签名证书未被信任。', UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'HTTPS 证书链无法验证。', SELF_SIGNED_CERT_IN_CHAIN: 'HTTPS 证书链包含未信任的证书。', ERR_TLS_CERT_ALTNAME_INVALID: 'HTTPS 证书主机名不匹配。' });
 const failure = (reason, httpStatus) => Object.assign(Error('verification'), { verificationReason: reason, httpStatus });
@@ -152,11 +153,22 @@ async function expectedUI(config) {
     login: createLoginIdentity(config.username, nodeLoginScope({ nodeId: config.nodeId, entryBasePath: new URL(config.entry).pathname, sharedEntry: config.env.SHARED_ENTRY === '1' || !!config.gateway }), { nodeName: config.gateway?.name || '' }) })).revision;
 }
 
-async function localArtifacts(config) {
+export async function verifyLocalArtifacts(config, revision) {
   const { artifactSnapshot, artifactRead, FORWARD_FILES, ARTIFACT_LIMITS } = await import('../native/forward-artifacts.mjs');
   const snapshot = await artifactSnapshot(config.forwardDirectory), entry = new URL(config.entry);
   const server = entry.origin + (entry.pathname === '/' ? '' : entry.pathname);
   if (snapshot.server !== server || snapshot.files.length !== 4 || new Set(snapshot.files.map(file => file.build)).size !== 1) throw failure('helper_manifest');
+  const source = config.env?.FORWARD_WINDOWS_RELEASE, pin = source === 'local' ? undefined : source;
+  if (pin !== snapshot.windowsReleaseSHA256) throw failure('helper_windows_release');
+  if (pin !== undefined) {
+    const { readWindowsRelease, WINDOWS_ARCHES } = await import('./forward-windows-release.mjs');
+    const { forwardBuildVersion } = await import('./forward-binary.mjs');
+    try {
+      const signed = await readWindowsRelease(snapshot.location, revision, pin);
+      if (snapshot.files[0].build !== forwardBuildVersion(revision) ||
+          snapshot.files.some(item => WINDOWS_ARCHES.includes(item.arch) && item.sha256 !== signed.files[item.arch])) throw Error('mismatch');
+    } catch { throw failure('helper_windows_release'); }
+  }
   for (const item of snapshot.files) {
     const bytes = await artifactRead(join(snapshot.location, FORWARD_FILES[item.arch]), ARTIFACT_LIMITS.file);
     if (bytes.length !== item.size || createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw failure('helper_hash');
@@ -248,14 +260,14 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
   }
   let helpers;
   if (config.role === 'node') {
-    let selected = options.forward === true;
+    let selected = options.forward === true || (config.env?.FORWARD_WINDOWS_RELEASE !== undefined && config.env.FORWARD_WINDOWS_RELEASE !== 'local');
     if (!selected) {
       try { await boundedFile(join(config.forwardDirectory, 'current.json'), 256); selected = true; }
       catch (error) { if (error.code !== 'ENOENT') selected = true; }
       if (!selected) { try { await boundedFile(join(config.forwardDirectory, 'manifest.json'), 4096); selected = true; } catch (error) { if (error.code !== 'ENOENT') selected = true; } }
     }
     if (selected) helpers = await attempt('forward-artifacts', async () => {
-      const files = await (dependencies.artifacts || localArtifacts)(config);
+      const files = await (dependencies.artifacts || verifyLocalArtifacts)(config, report.deployment.sourceCommit);
       if (options['helper-build'] && files.some(file => file.build !== options['helper-build'])) throw failure('helper_build');
       return files;
     }, '四个平台助手的最终入口、构建一致性和本机 SHA256 正确。', '最终入口接入完成后运行 npm run build:forward；保留现有 v2 key 和规则。指定构建版本时也必须匹配。');

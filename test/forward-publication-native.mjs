@@ -55,8 +55,14 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     const metadata = (await exec('go', ['version', '-m', binary], options)).stdout;
     assert.match(metadata, /go1\.26\.4/); assert.ok(metadata.includes('GOOS=' + platform)); assert.ok(metadata.includes('GOARCH=' + arch));
     const binaryBytes = platform === 'darwin' ? await readFile(binary) : bytes;
-    assert.ok(binaryBytes.includes(Buffer.from('https://synthetic-build.example.test/node/build-test/'))); assert.ok(binaryBytes.includes(Buffer.from(item.build)));
+    assert.equal(binaryBytes.includes(Buffer.from('https://synthetic-build.example.test/node/build-test/')), platform === 'darwin'); assert.ok(binaryBytes.includes(Buffer.from(item.build)));
     assert.deepEqual(await readFile(artifact), bytes);
     console.log('✓ ' + item.arch + ': actual pinned compiler, supervised lease, package structure and published download digest');
   }
+  const other = await buildForward({ root, origin: 'https://second.example.test/node/other/' });
+  for (const item of result.files.filter(file => file.arch.startsWith('windows-'))) {
+    assert.equal(other.files.find(file => file.arch === item.arch).sha256, item.sha256);
+  }
+  assert.equal(JSON.parse(await readFile(join(directory, 'releases', other.generation, 'manifest.json'))).server, 'https://second.example.test/node/other/');
+  console.log('✓ both Windows executable hashes match across two independent node entries');
 } finally { await rm(root, { recursive: true, force: true }); }

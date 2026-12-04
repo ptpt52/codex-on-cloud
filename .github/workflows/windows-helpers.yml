@@ -1,0 +1,162 @@
+name: Windows forwarding helpers
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Request production signing and publish the verified release
+        type: boolean
+        default: false
+  pull_request:
+    paths: &helper-paths
+      - 'client/forward/**'
+      - 'scripts/forward-binary.mjs'
+      - 'scripts/forward-windows-release.mjs'
+      - 'native/forward-artifacts.mjs'
+      - 'panel/public/forward-platform.js'
+      - '.github/scripts/*windows-helpers.*'
+      - '.github/signpath/**'
+      - '.github/workflows/windows-helpers.yml'
+  push:
+    branches: [master]
+    paths: *helper-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-helpers-${{ github.sha }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      unsigned-id: ${{ steps.unsigned.outputs.artifact-id }}
+      build: ${{ steps.compile.outputs.build }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.4'
+          cache-dependency-path: client/forward/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.2'
+      - id: compile
+        name: Build and inspect both executables
+        shell: pwsh
+        run: |
+          $build = node .github/scripts/build-windows-helpers.mjs unsigned
+          if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
+          foreach ($cpu in 'amd64', 'arm64') {
+            $file = Get-Item "unsigned/codex-cloud-forward-windows-$cpu.exe"
+            if ($file.Length -gt 32MB -or $file.VersionInfo.ProductName -cne 'Codex Cloud Forward' -or $file.VersionInfo.ProductVersion -cne $build) {
+              throw "Incorrect version resource: $cpu"
+            }
+          }
+          $reported = & ./unsigned/codex-cloud-forward-windows-amd64.exe --version
+          if ($LASTEXITCODE -ne 0 -or "$reported" -cne "Codex Cloud Forward $build") { throw 'Incorrect runtime version.' }
+          $rejected = $false
+          try {
+            ./.github/scripts/verify-windows-helpers.ps1 -Directory unsigned -Revision $env:GITHUB_SHA -Build $build -SignerSHA256 ('0' * 64)
+          } catch {
+            if ($_.Exception.Message -notlike 'Expected a trusted, timestamped signature*') { throw }
+            $rejected = $true
+          }
+          if (!$rejected -or (Test-Path unsigned/windows-release.json)) { throw 'Unsigned artifacts must not produce a release manifest.' }
+          "build=$build" >> $env:GITHUB_OUTPUT
+      - id: unsigned
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: unsigned-windows-helpers
+          path: unsigned/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master'
+    needs: build
+    environment: windows-signing
+    runs-on: windows-2025
+    timeout-minutes: 65
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      signed-id: ${{ steps.signed.outputs.artifact-id }}
+      manifest-sha256: ${{ steps.verify.outputs.manifest-sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-helpers
+          github-artifact-id: ${{ needs.build.outputs.unsigned-id }}
+          parameters: |
+            version: ${{ toJSON(needs.build.outputs.build) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - id: verify
+        name: Verify publisher, timestamp and build before hashing
+        shell: pwsh
+        env:
+          BUILD: ${{ needs.build.outputs.build }}
+          SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: ./.github/scripts/verify-windows-helpers.ps1 -Directory signed -Revision $env:GITHUB_SHA -Build $env:BUILD -SignerSHA256 $env:SIGNER_SHA256
+      - id: signed
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: verified-windows-helpers
+          path: |
+            signed/codex-cloud-forward-windows-amd64.exe
+            signed/codex-cloud-forward-windows-arm64.exe
+            signed/windows-release.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed-id }}
+          path: release
+          merge-multiple: true
+      - name: Publish verified helpers for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ needs.sign.outputs.manifest-sha256 }}
+          BUILD: ${{ needs.build.outputs.build }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          tag="forward-windows-$GITHUB_SHA"
+          printf '%s  windows-release.json\n' "$PIN" | sha256sum --check --strict
+          for cpu in amd64 arm64; do
+            hash=$(jq -er --arg arch "windows-$cpu" '.files[$arch]' windows-release.json)
+            printf '%s  codex-cloud-forward-windows-%s.exe\n' "$hash" "$cpu" | sha256sum --check --strict
+          done
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" | jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha')
+          [[ -z "$existing" || "$existing" == "$GITHUB_SHA" ]]
+          notes="$RUNNER_TEMP/windows-helper-release.md"
+          printf 'FORWARD_WINDOWS_RELEASE=%s\n\n[Code signing policy](%s/%s/blob/%s/docs/windows-signing.md)\n' \
+            "$PIN" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > "$notes"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Windows forwarding helpers $BUILD" --notes-file "$notes" \
+            codex-cloud-forward-windows-amd64.exe codex-cloud-forward-windows-arm64.exe windows-release.json
+          cat "$notes" >> "$GITHUB_STEP_SUMMARY"

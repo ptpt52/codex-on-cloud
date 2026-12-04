@@ -20,6 +20,8 @@ npm run verify:deployment -- --login --forward
 
 需要助手时应显式传 `--forward`，避免“尚未构建”被当作未选择功能。已经发现本机助手发布记录时，即使未传此选项，也会检查现有包。
 
+配置了 Windows 签名 Release 的节点还会核对已发布清单与持久配置中的 SHA256、完整源码提交及两个 Windows 文件摘要。目标电脑的发布者核验见 [Code signing policy](windows-signing.md)。
+
 ## 自建中心
 
 中心与节点分别验收。在中心源码仓库使用已安装的固定 Node：
