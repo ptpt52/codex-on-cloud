@@ -19,6 +19,10 @@ import { viewportSize } from '../native/viewport.mjs';
 
 const sourceVersions = await readBackendRevisions(), fileVersionStartedAt = Date.now();
 
+export function browserFixture(options = {}) {
+  return fixture({ fastConnect: true, seamless: true, ...options });
+}
+
 export async function fixture({ mode = 'desktop', maxTerminals = 4, port = 0, dataDir, username = 'admin', password = 'test_password_very_long_123', sessionMs, rfb = false, rfbSize, rfbFrameHook, rfbResumeHook, rfbUpdates = false, rfbContinuous = false, webrtc = false, fastConnect = false, seamless = false, webrtcIPv6 = false, webrtcIPv6Address, webrtcStunUrl = '', viewport = false, viewportMaximum, viewportHook, tunnelDiagnosticsUrl, serviceDiagnostics, inputHook, desktopHook, applyHook, clipboardHook, terminalHook, terminalReadyHook, terminalViewHook, terminalHistory = '', terminalHistoryHook, terminalHistoryAlternate = false, terminalMaxCols = 500, forwardPorts = [22], forwardDownloadDir, forwardPeerFactory, uiRoot, nodeId = '', sharedEntry = false, gatewayNode = null, selfhostNode = null, publicOrigin = '', entryBasePath = '/' } = {}) {
   const directory = dataDir || await mkdtemp(join(tmpdir(), 'codex-cloud-test-'));
   const received = [];

@@ -4,6 +4,7 @@ import { chmod, mkdtemp, mkdir, writeFile, readFile, rename, rm, stat } from 'no
 import { join } from 'node:path';
 import { serverUpdate } from '../selfhost/server-update.mjs';
 import { caddyAcmeBootstrap, caddyConfig } from '../selfhost/server-config.mjs';
+import { selfhostPackages } from '../scripts/selfhost-packages.mjs';
 
 async function setup(t) {
   const root = await mkdtemp('/tmp/codex-server-update-'); t.after(() => rm(root, { recursive: true, force: true }));
@@ -39,6 +40,24 @@ test('failed updates restore configuration, file permissions, application and pr
   assert(h.calls.some(args => args.join(' ') === 'restart center edge'));
 });
 
+test('recovery restores files atomically when the backup and configuration occupy different mounts', async t => {
+  const h = await setup(t);
+  const base = await mkdtemp('/dev/shm/codex-center-update-').catch(() => null);
+  if (!base) { t.skip('no writable temporary mount'); return; }
+  t.after(() => rm(base, { recursive: true, force: true }));
+  if ((await stat(base)).dev === (await stat(h.files[0])).dev) { t.skip('no independent temporary mount'); return; }
+  const config = join(base, 'Caddyfile');
+  const options = { ...h, files: [config] };
+  await writeFile(config, 'old edge settings', { mode: 0o640 });
+  await serverUpdate(options);
+  await writeFile(config, 'replaced settings');
+  await writeFile(config + '.codex-recover', 'interrupted earlier recovery', { mode: 0o600 });
+  await (await serverUpdate({ ...options, recover: true })).rollback();
+  assert.equal(await readFile(config, 'utf8'), 'old edge settings');
+  assert.equal((await stat(config)).mode & 0o777, 0o640);
+  await assert.rejects(stat(config + '.codex-recover'), { code: 'ENOENT' });
+});
+
 test('an incomplete restore retains private bounded backups and can be recovered without replaying installation', async t => {
   const h = await setup(t), transaction = await serverUpdate(h);
   await writeFile(h.files[0], 'broken');
@@ -58,6 +77,32 @@ test('successful updates discard their backup and leave the new configuration in
   await writeFile(h.files[0], 'new https configuration'); await transaction.commit();
   assert.equal(await readFile(h.files[0], 'utf8'), 'new https configuration');
   await assert.rejects(stat(h.directory), { code: 'ENOENT' });
+});
+
+test('failed binary upgrades recover the previous executable and remain compatible with old journals', async t => {
+  const h = await setup(t);
+  const node = join(h.application.current, '..', 'node'), frps = join(h.application.current, '..', 'frps');
+  const binaries = [node, frps], opts = { ...h, binaries };
+  const old = Buffer.alloc(1024 * 1024 + 1, 13);
+  await writeFile(node, old, { mode: 0o755 });
+  await serverUpdate(opts);
+  await writeFile(node, 'new runtime'); await writeFile(frps, 'new binary', { mode: 0o755 });
+  await (await serverUpdate({ ...opts, recover: true })).rollback();
+  assert.deepEqual(await readFile(node), old);
+  assert.equal((await stat(node)).mode & 0o777, 0o755);
+  await assert.rejects(stat(frps), { code: 'ENOENT' });
+  await serverUpdate(h);
+  await (await serverUpdate({ ...opts, recover: true })).rollback();
+  assert.deepEqual(await readFile(node), old);
+});
+
+test('Ubuntu security revisions keep the installer on its pinned upstream versions', async () => {
+  const ubuntu = { caddy: '2.6.2-6ubuntu0.24.04.19', certbot: '2.9.0-1ubuntu0.4', coturn: '4.6.1-1build4.2' };
+  const policy = name => `  Installed: (none)\n  Candidate: ${ubuntu[name]}\n`;
+  assert.deepEqual(await selfhostPackages(Object.keys(ubuntu), policy), Object.entries(ubuntu).map(([name, version]) => `${name}=${version}`));
+  for (const candidate of ['(none)', '2.6.20-1', '2.7.0-1']) {
+    await assert.rejects(selfhostPackages(['caddy'], () => '  Candidate: ' + candidate), /没有兼容/);
+  }
 });
 
 test('recovery only cleans a committed journal and never rolls back an already validated update', async t => {

@@ -45,14 +45,14 @@ The center does not store workspaces, terminal output, file contents, Codex cred
 ## Pinned dependencies
 
 - Node.js `24.22.2`
-- Caddy `2.6.2`, Ubuntu 24.04 package `2.6.2-6ubuntu0.24.04.3`
+- Caddy `2.6.2`
 - frp `0.72.0`
-- coturn `4.6.1-1build4`
-- Certbot `2.9.0-1`
+- coturn `4.6.1`
+- Certbot `2.9.0`
 - Ubuntu 24.04 LTS with systemd
 - Services run natively without Docker.
 
-The installer verifies the pinned Node and frp download hashes and the Caddy version. It refuses to overwrite an existing binary that fails verification.
+The installer verifies the pinned Node and frp download hashes and the Caddy version. For Caddy, coturn and Certbot, it accepts the Ubuntu repository's candidate when the upstream version matches, including distribution security revisions.
 
 If the server cannot reach GitHub Releases, supply a local copy of the pinned `frps` with `--frps-file`. It must match the same SHA-256. By default Caddy comes from the Ubuntu repository. You can supply a binary of the same version with `--caddy-file`.
 
@@ -160,6 +160,8 @@ sudo ./scripts/selfhost-server.sh status
 
 Rerunning the original `install` command updates the center with pinned dependencies and retains the previous application directory.
 
+When a release changes a pinned binary, append `--update-binaries` to the original `install` command when you are ready to update the center services. A failed update restores the existing configuration, application, services and executables. The backup covers the center's Node, frps and Caddy binaries. APT manages the Ubuntu system packages.
+
 An application-only update preserves a legacy shared listener when `SELFHOST_INTERNAL_PORT` is absent. To migrate it, rerun the complete original installation. It writes `SELFHOST_INTERNAL_PORT=36181`, the corresponding Caddy authorization URL and the frps plugin URL together, then verifies the internal listener. Keep these settings in sync. Existing authorizations, credentials and node URLs survive. The full installation also updates Caddy's authorization connection limit and timeouts.
 
 To roll back:
@@ -172,7 +174,7 @@ Rollback switches to the previous application and restarts the center and frps u
 
 If the previous application cannot use a separate internal listener, `rollback` refuses before switching or restarting services. To return to that older version, use a separate checkout of the release and run the full original `install` command so the application, `server.env`, Caddyfile and frps.toml agree. Keep the current source and configuration available for recovery.
 
-A dedicated lock serializes installs and updates. During a certificate change the old HTTPS entry remains available. Failed issuance restores the original configuration, application directory and service state. The private `/opt/codex-selfhost/update-backup` holds up to 32 configuration files totaling 8 MiB, plus a recovery manifest of at most 32 KiB. Node workspaces are outside its scope. A completed install or recovery removes the backup. If recovery is incomplete, it retains the backup and prevents another installation. Resolve the underlying failure, then run:
+A dedicated lock serializes installs and updates. During a certificate change the old HTTPS entry remains available. Failed issuance restores the original configuration, application directory and service state. The private `/opt/codex-selfhost/update-backup` holds up to 32 configuration files totaling 8 MiB, up to three executables of at most 256 MiB each and a recovery manifest of at most 32 KiB. A completed install or recovery removes the backup. If recovery is incomplete, it retains the backup and prevents another installation. Resolve the underlying failure, then run:
 
 ```bash
 sudo ./scripts/selfhost-server.sh recover

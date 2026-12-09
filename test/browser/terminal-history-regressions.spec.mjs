@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { fixture } from '../fixture.mjs';
+import { browserFixture as fixture } from '../fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
 

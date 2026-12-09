@@ -2,8 +2,7 @@ import { readCenterCA } from './center-http.mjs';
 import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { environment, settings } from '../native/config.mjs';
-import { rtcAddress, rtcIPv6Address } from './rtc.mjs';
-import { stunURL } from './rtc-network.mjs';
+import { rtcAddress, rtcInterfaces, rtcIPv6Address, stunURL } from './rtc-network.mjs';
 import { desktopEnvironment } from '../native/desktop-controls.mjs';
 import { terminalEnvironment } from '../native/deployment-mode.mjs';
 import { forwardPorts } from './forward.mjs';
@@ -28,7 +27,7 @@ function secret(env, name) {
   return value;
 }
 
-export function readConfig(env = environment(), { readSecret = secret, nativeSettings = settings } = {}) {
+export function readConfig(env = environment(), { readSecret = secret, nativeSettings = settings, networkInterfaces, warn = console.warn } = {}) {
   const native = nativeSettings(env);
   const origin = new URL(env.PUBLIC_ORIGIN || 'http://localhost:36080');
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
@@ -53,8 +52,13 @@ export function readConfig(env = environment(), { readSecret = secret, nativeSet
   if (env.SHARED_ENTRY === '1' && !env.NODE_ID) throw new Error('共享入口需要固定 NODE_ID');
   const gatewayNode = readGatewayConnection(native.root);
   if (gatewayNode && (gatewayNode.origin !== origin.origin || gatewayNode.nodeId !== env.NODE_ID || env.SHARED_ENTRY !== '1')) throw new Error('网关节点配置与 PUBLIC_ORIGIN / NODE_ID 不一致，请完成 gateway:join 准备');
-  const webrtcAddress = env.WEBRTC_ENABLED === '0' ? undefined : rtcAddress(env.WEBRTC_LAN_ADDRESS);
+  const webrtc = env.WEBRTC_ENABLED !== '0';
   const webrtcIPv6 = env.WEBRTC_IPV6 !== '0';
+  const interfaces = webrtc ? rtcInterfaces(networkInterfaces) : undefined;
+  if (webrtc && !interfaces && !env.WEBRTC_LAN_ADDRESS && !(webrtcIPv6 && env.WEBRTC_IPV6_ADDRESS)) {
+    warn('无法枚举本机网卡，WebRTC 暂用回环地址。HTTP 和 WebSocket 中转仍可使用，后续协商会重新探测网卡。');
+  }
+  const webrtcAddress = webrtc ? rtcAddress(env.WEBRTC_LAN_ADDRESS, interfaces ?? {}) : undefined;
   return {
     mode: native.mode,
     nodeId: env.NODE_ID || '', sharedEntry: env.SHARED_ENTRY === '1', gatewayNode, entryBasePath, selfhostNode, selfhostCaBundle,
@@ -68,14 +72,14 @@ export function readConfig(env = environment(), { readSecret = secret, nativeSet
     agentSecret: readSecret({ AGENT_SECRET_FILE: join(native.root, 'secrets', 'agent_secret') }, 'AGENT_SECRET'),
     vncSocket: native.socket, agentUrl, fileAgentUrl: `http://127.0.0.1:${native.fileAgentPort}`, transferDir: native.transfer,
     tunnelDiagnosticsUrl: `http://127.0.0.1:${native.tunnelMetricsPort}/diag/tunnel`,
-    managerSocket: native.managerSocket, desktopActionsSocket: native.desktopActionsSocket, tunnelSocket: native.tunnelSocket,
+    managerSocket: native.managerSocket, desktopActionsSocket: native.desktopActionsSocket, tunnelSocket: native.tunnelSocket, uiReloadSocket: native.uiReloadSocket,
     terminalSocket: join(native.runtime, 'tmux.sock'), terminalEnv: native.mode === 'terminal' ? terminalEnvironment(native) : desktopEnvironment(native),
     sessionMs: 7 * 24 * 60 * 60 * 1000,
-    webrtc: env.WEBRTC_ENABLED !== '0', fastConnect: true, streamProtocol: 1,
+    webrtc, fastConnect: true, streamProtocol: 1,
     webrtcAddress,
     webrtcAddressAuto: !env.WEBRTC_LAN_ADDRESS,
     webrtcIPv6,
-    webrtcIPv6Address: webrtcAddress && webrtcIPv6 ? rtcIPv6Address(env.WEBRTC_IPV6_ADDRESS, webrtcAddress) : undefined,
+    webrtcIPv6Address: webrtcAddress && webrtcIPv6 ? rtcIPv6Address(env.WEBRTC_IPV6_ADDRESS, webrtcAddress, interfaces ?? {}) : undefined,
     webrtcIPv6AddressAuto: !env.WEBRTC_IPV6_ADDRESS,
     webrtcStunUrl: stunURL(env.WEBRTC_STUN_URL ?? (selfhostNode ? `stun:${new URL(selfhostNode.origin).hostname}:3478` : undefined)),
   };

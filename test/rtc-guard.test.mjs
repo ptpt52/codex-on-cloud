@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import dgram from 'node:dgram';
 import { Message, methods, classes, RTCPeerConnection } from 'werift';
 import { guardIceAgent } from '../panel/rtc-guard.mjs';
+import { attachWeriftGuards } from '../panel/werift-guards.mjs';
 import { globalIPv6, peerAddress } from '../panel/rtc-network.mjs';
 import { createRTCBridge } from '../panel/rtc.mjs';
 import { controlDecoder, sendControl } from '../panel/public/control.js';
@@ -20,6 +21,23 @@ function agent(allowed = globalIPv6) {
 }
 const binding = (username = 'local:remote', password = 'test-password') => new Message(methods.BINDING, classes.REQUEST)
   .setAttribute('USERNAME', username).setAttribute('PRIORITY', 123).addMessageIntegrity(Buffer.from(password)).addFingerprint().bytes;
+
+test('werift receive guards check the pinned ICE and SCTP contracts before attaching', async t => {
+  const peer = new RTCPeerConnection({ iceServers: [] });
+  t.after(() => peer.close());
+  const options = { valid: () => true, allowed: () => true, alternateAddress: '127.0.0.2', failed: () => {} };
+  assert.throws(() => attachWeriftGuards(peer, options), /Unsupported werift transport/);
+  peer.createDataChannel('contract');
+  const sctp = peer.sctpTransport.sctp, incoming = sctp.receiveDataChunk;
+  const connection = peer.iceTransports[0].connection, gather = connection.getCandidatePromises;
+  assert.throws(() => attachWeriftGuards({
+    sctpTransport: peer.sctpTransport, iceTransports: [{ connection: { protocols: [] } }],
+  }, options), /Unsupported werift ICE agent/);
+  assert.equal(sctp.receiveDataChunk, incoming);
+  attachWeriftGuards(peer, options);
+  assert.notEqual(sctp.receiveDataChunk, incoming);
+  assert.notEqual(connection.getCandidatePromises, gather);
+});
 
 test('public ICE guard verifies username and original-wire HMAC before any response or peer learning', () => {
   const a = agent(); assert.equal(a.connection.stunServer, undefined);

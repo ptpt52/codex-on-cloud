@@ -8,7 +8,7 @@ The [checks workflow](../.github/workflows/check.yml) runs on pushes to master, 
 
 | Job | What it covers |
 | --- | --- |
-| backend | Script syntax, Node.js, Python, Go race checks, vet, module verification and actionlint |
+| backend | Script syntax, ESLint, flow-budget types, pinned versions and compatibility manifest, bilingual links, Node.js, Python, Go race checks, vet, module verification and actionlint |
 | gateway | Pinned Wrangler/workerd, SQLite, HTTP/WSS and persistent routing |
 | terminal | Minimal production dependencies, isolated tmux/PTY and terminal lifecycle |
 | selfhost | Real Caddy and coturn, TLS and cookie routing, forced relay, forwarding through node paths with a real Go helper, and isolated Linux NAT traversal |
@@ -18,7 +18,7 @@ The [checks workflow](../.github/workflows/check.yml) runs on pushes to master, 
 
 The workflow and lockfiles specify versions and time limits. Actions retains artifacts from failures, including screenshots and traces from temporary test instances. Tests use dedicated accounts and tokens.
 
-Chromium desktop and phone, Firefox desktop, and all three WebKit configurations each run in two shards with one worker per shard. Up to five browser jobs run at once. Together the shards cover the full selected spec. Each test keeps its own deadline.
+Chromium desktop, phone and tablet, Firefox desktop, and all three WebKit configurations each run in two shards with one worker per shard. Up to five browser jobs run at once. Documentation-only pull requests skip this matrix and the separate Chromium regression. Pushes after merges and manual runs still run both.
 
 ## Run checks locally
 

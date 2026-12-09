@@ -4,8 +4,7 @@ import { attachRTCControl } from './rtc-control.mjs';
 import { attachRTCHealth } from './rtc-health.mjs';
 import { peerAddress, relayAddress, rtcIceConfiguration } from './rtc-network.mjs';
 import { createMDNSLookup } from './rtc-mdns.mjs';
-import { guardIceAgent } from './rtc-guard.mjs';
-import { guardSCTP } from './rtc-sctp.mjs';
+import { attachWeriftGuards } from './werift-guards.mjs';
 import { createRTCWriter } from './rtc-writer.mjs';
 import { createRTCAnswerTrickle, createRTCTrickle } from './rtc-trickle.mjs';
 import { disconnectGrace, RTC_SIGNAL_TIMEOUT, RTC_CONNECT_TIMEOUT } from './public/transport-policy.js';
@@ -60,8 +59,7 @@ export function createRTCBridge({ address, ipv6Address, alternateAddress, iceSer
     async answer(offer, initialTrickleOffer) {
       try {
         await pc.setRemoteDescription(offer);
-        guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy(); });
-        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun, alternateAddress });
+        attachWeriftGuards(pc, { valid: authorized, allowed, stun, alternateAddress, failed: () => { void handle.destroy(); } });
         if (ended || !valid()) throw new Error('连接控制权已变化');
         let answer;
         if (answerTrickle && ice.iceServers.length) {

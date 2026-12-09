@@ -3,11 +3,12 @@ import { constants, lstatSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 
 let active = false;
-const failure = busy => Object.assign(Error(busy ? '已有终端宿主持有配置写入锁，不会接管' : '无法取得终端宿主锁，请检查 util-linux 的 flock 和运行目录'), { status: busy ? 409 : 503 });
+const failureFor = name => busy => Object.assign(Error(busy ? '已有' + name + '持有运行锁，不会接管' : '无法取得' + name + '锁，请检查 util-linux 的 flock 和运行目录'), { status: busy ? 409 : 503 });
 // One descriptor per host, owned by Node itself. flock(1) takes the lock on an
 // inherited duplicate of that same open-file description, then exits. No Python
 // service or long-lived lock helper becomes a dependency of the task lifetime.
-export async function acquireTerminalLease(path) {
+export async function acquireHostLease(path, name = '终端宿主') {
+  const failure = failureFor(name);
   if (active) throw failure(true); active = true;
   let file;
   try {
@@ -30,3 +31,5 @@ export async function acquireTerminalLease(path) {
     return { check, async release() { if (released) return; released = true; try { await file.close(); } finally { active = false; } } };
   } catch (error) { try { await file?.close(); } finally { active = false; } throw error; }
 }
+
+export { acquireHostLease as acquireTerminalLease };

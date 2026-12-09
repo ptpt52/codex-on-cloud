@@ -1,6 +1,5 @@
 import { readConfig } from './config.mjs';
 import { createPanel } from './server.mjs';
-import { join } from 'node:path';
 import { serveUIReload } from '../native/ui-reload.mjs';
 
 try {
@@ -8,7 +7,7 @@ try {
   const panel = await createPanel(config);
   let stopReload;
   try {
-    stopReload = await serveUIReload(join(config.dataDir, 'ui-reload.sock'), panel.reloadUI);
+    stopReload = await serveUIReload(config.uiReloadSocket, panel.reloadUI);
     await new Promise((resolve, reject) => { panel.server.once('error', reject); panel.server.listen(config.port, config.host, resolve); });
     await panel.startTunnel(config.tunnelSocket);
   } catch (error) { await stopReload?.(); await panel.close(); throw error; }

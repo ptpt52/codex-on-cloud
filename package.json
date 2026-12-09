@@ -32,7 +32,7 @@
     "server:status": "node scripts/selfhost-node.mjs status",
     "server:doctor": "node scripts/selfhost-node.mjs doctor",
     "selfhost:server": "node scripts/selfhost-server.mjs",
-    "check": "node scripts/check.mjs",
+    "check": "node scripts/check.mjs && eslint . && tsc --allowJs --checkJs --noEmit --strict --skipLibCheck --target es2022 --module nodenext panel/flow-budget.mjs",
     "test": "node --test test/*.test.mjs",
     "test:desktop": "python3 -m unittest discover -s test -p '*_test.py'",
     "test:browser": "playwright test",
@@ -70,11 +70,14 @@
     "werift": "0.26.0",
     "ws": "8.22.1"
   },
-  "optionalDependencies": {
-    "@novnc/novnc": "1.7.0"
-  },
   "devDependencies": {
+    "@novnc/novnc": "1.7.0",
     "@playwright/test": "1.64.1",
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "eslint": "10.16.0",
+    "github-slugger": "2.0.0",
+    "globals": "16.5.0",
+    "markdown-it": "14.1.1",
+    "typescript": "5.9.3"
   }
 }

@@ -1,0 +1,23 @@
+{
+  "flow": { "limit": 524288, "reserve": 131072, "smallRecord": 256, "waiters": 32 },
+  "mux": [
+    { "op": 4, "id": 66051, "payload": "", "wire": "0400010203" },
+    { "op": 2, "id": 66051, "payload": "hello", "wire": "020001020368656c6c6f" },
+    { "op": 3, "id": 2147483647, "payload": "", "wire": "037fffffff" },
+    { "op": 5, "id": 1, "payload": "", "wire": "0500000001" }
+  ],
+  "addresses": [
+    { "ip": "10.8.0.1", "hint": true, "remote": true },
+    { "ip": "172.31.0.3", "hint": true, "remote": true },
+    { "ip": "100.65.0.3", "hint": true, "remote": false, "explicit": true },
+    { "ip": "169.254.0.1", "hint": false, "remote": false },
+    { "ip": "192.0.2.8", "hint": false, "remote": false },
+    { "ip": "192.168.0.8", "hint": true, "remote": true },
+    { "ip": "8.8.8.8", "hint": true, "remote": true },
+    { "ip": "224.0.0.1", "hint": false, "remote": false },
+    { "ip": "2400:3200::1", "hint": true, "remote": true },
+    { "ip": "2001:db8::1", "hint": false, "remote": false },
+    { "ip": "fd00::2", "hint": true, "remote": false, "explicit": true },
+    { "ip": "fe80::2", "hint": false, "remote": false }
+  ]
+}

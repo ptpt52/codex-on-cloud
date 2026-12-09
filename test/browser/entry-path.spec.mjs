@@ -67,7 +67,7 @@ test('a desktop node subpath keeps noVNC dependencies and RTC modules inside one
     await expect(page.locator('#diag-transport')).toContainText('WebRTC', { timeout: 15000 });
     expect(scripts.filter(url => url.pathname.endsWith('/novnc-bundle.js'))).toHaveLength(1);
     expect(scripts.some(url => url.pathname.includes('/desktop/novnc/'))).toBe(false);
-    for (const url of scripts) expect(url.pathname.includes('/desktop/novnc/1.7.0/') || url.searchParams.get('ui') === app.panel.uiRevision, url.pathname).toBe(true);
+    for (const url of scripts) expect(url.searchParams.get('ui') === app.panel.uiRevision, url.pathname).toBe(true);
     expect(escaped).toEqual([]); expect(errors).toEqual([]); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });

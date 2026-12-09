@@ -37,7 +37,7 @@ if os.environ.get('BOOT_CORRUPT'): open(target,'wb').write(b'not the pinned arch
 else: shutil.copyfile(os.environ['BOOT_ARCHIVE'],target)
 `, { mode: 0o755 });
   const env = { ...process.env, PATH: bin + ':' + process.env.PATH, BOOT_ARCHIVE: archive, BOOT_CURL_LOG: join(base, 'curl.log'), BOOT_NODE_LOG: join(base, 'node.log') };
-  const run = (command, extra = {}) => exec('/bin/sh', [script, command], { env: { ...env, ...extra }, timeout: 15000, maxBuffer: 16384 });
+  const run = (command, extra = {}) => exec('/bin/sh', [script, ...[command].flat()], { env: { ...env, ...extra }, timeout: 15000, maxBuffer: 16384 });
   return { base, root, env, run };
 }
 
@@ -84,4 +84,14 @@ test('an existing mismatched runtime is preserved instead of silently upgraded',
   const node = join(directory, 'node'), original = runtime('0.0.0'); await writeFile(node, original, { mode: 0o755 });
   await assert.rejects(h.run('install'), error => /未自动替换/.test(error.stderr));
   assert.equal(await readFile(node, 'utf8'), original); assert(!(await exists(h.env.BOOT_CURL_LOG)));
+});
+
+test('explicit upgrade keeps the old bootstrap until the pinned binary is verified', async t => {
+  const h = await setup(t), directory = join(h.root, 'bootstrap/node/bin'); await mkdir(directory, { recursive: true });
+  const node = join(directory, 'node'), original = runtime('0.0.0'); await writeFile(node, original, { mode: 0o755 });
+  const upgrade = ['install', '--update-binaries'];
+  await assert.rejects(h.run(upgrade, { BOOT_CORRUPT: '1' }));
+  assert.equal(await readFile(node, 'utf8'), original);
+  await h.run(upgrade);
+  assert.equal(await readFile(node, 'utf8'), runtime(version));
 });

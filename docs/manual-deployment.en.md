@@ -43,12 +43,12 @@ npm run setup -- --mode terminal
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   xvfb x11vnc xfwm4 xfdesktop4 xfce4-panel xfce4-settings xterm \
-  tmux xclip xdotool thunar xauth x11-utils dbus fontconfig fonts-noto-cjk python3
+  tmux xclip xdotool thunar xauth x11-utils dbus fontconfig fonts-noto-cjk python3 util-linux
 npm ci --omit=dev
 npm run setup -- --mode desktop
 ```
 
-Desktop mode needs the optional noVNC dependency. Leave optional dependencies enabled and omit `--omit=optional`. For development tests, install all dependencies with `npm ci`. Schedule dependency reinstalls outside running tasks.
+Desktop mode uses the noVNC bundle checked into the repository. Run a full `npm ci` for development or to rebuild the bundle. Follow [Operations](operations.en.md#update-the-project) when updating dependencies on an existing node.
 
 Both modes initially use `http://localhost:36080`. For a new node with a known dedicated HTTPS domain, append `--origin https://desk.example.com` to the selected `setup` command, then [connect the Tunnel](cloudflare.en.md#connect-an-existing-tunnel-manually). For a gateway or self-hosted center, start with the local entry point. `gateway:join` or `server:join` writes the final settings.
 

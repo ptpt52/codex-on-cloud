@@ -25,14 +25,15 @@ test('authentication, host/origin checks and CSRF protect both API and desktop',
   assert.equal((await app.request('/api/me')).status, 401);
 });
 
-test('desktop resources require login, serve noVNC locally and reject traversal', async t => {
+test('desktop resources require login, use the bundled noVNC and retire the runtime source route', async t => {
   const app = await fixture(); t.after(() => app.close()); await app.login();
   const response = await app.request('/desktop/index.html', { headers: { authorization: 'Bearer attacker', 'cf-access-jwt-assertion': 'private-login-token' } });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('set-cookie'), null);
   assert.equal(response.headers.get('www-authenticate'), null);
   assert.match(await response.text(), /viewer.js/);
-  assert.equal((await app.request('/desktop/novnc/core/rfb.js')).status, 200);
+  assert.equal((await app.request('/novnc-bundle.js')).status, 200);
+  assert.equal((await app.request('/desktop/novnc/core/rfb.js')).status, 404);
   assert.equal((await app.request('/desktop/first-frame.js')).status, 200);
   assert.equal((await app.request('/desktop/novnc/core/%2e%2e%2f%2e%2e%2fpackage.json')).status, 404);
   assert.equal(app.received.length, 0);
@@ -81,7 +82,9 @@ test('streamed uploads and downloads preserve bytes and reject traversal/oversiz
   const response = await app.request(`/api/files/${name}`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
   assert.equal(response.headers.get('content-disposition'), "attachment; filename*=UTF-8''" + encodeURIComponent('项目资料') + '%27s%20%282%29%2A.txt');
-  assert.equal((await app.request('/api/files/a%2Fb', { method: 'PUT', raw: bytes })).status, 400);
+  const invalid = await app.request('/api/files/a%2Fb', { method: 'PUT', raw: bytes });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).code, 'invalid_file_name');
   assert.equal((await app.request(`/api/files/${name}`, { method: 'PUT', raw: bytes, headers: { 'x-csrf-token': '' } })).status, 403);
   const oversized = await new Promise(resolve => {
     const request = http.request(app.config.origin + '/api/files/large', { method: 'PUT', headers: {
@@ -102,7 +105,9 @@ test('versioned browser downloads reject a same-size replacement without sending
   app.files.set('data.bin', Buffer.from('new'));
   const stale = await app.request(path);
   assert.equal(stale.status, 412);
-  assert.equal((await stale.json()).outcome, 'rejected');
+  const rejection = await stale.json();
+  assert.equal(rejection.outcome, 'rejected');
+  assert.equal(rejection.code, 'file_version_changed');
   assert.equal((await app.request(path + '&version=' + selected.version)).status, 400);
 });
 

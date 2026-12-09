@@ -33,7 +33,13 @@ npm run verify:deployment
 
 A routine update keeps the workspace mode, passwords and `.env`. It can update files, manager and panel while desktop and terminal task hosts keep running. A panel restart closes viewer connections and existing forwarded TCP streams. Helpers reconnect with their existing keys and recreate enabled rules. Application clients open new connections. Old bytes are never replayed, and existing desktop and terminal tasks stay on the host.
 
-If an active service has missing or incompatible dependencies, deployment stops and preserves the tasks. Schedule dependency maintenance before running `npm ci` or replacing a runtime. To load changes to a host script, schedule an explicit restart of that host.
+If an existing node has missing or incompatible dependencies, normal deployment stops and preserves the tasks. When you are ready to install the dependency versions pinned by the new release, run:
+
+```bash
+npm run deploy -- --update-deps
+```
+
+Deployment first installs production dependencies from the lockfile in a private staging directory. After installation succeeds, it switches dependencies and restarts the services in scope. The desktop or terminal host and its tasks stay running. A failed staging install leaves the original dependencies in place. Schedule a separate maintenance window for changes to the Node runtime or host scripts.
 
 | Changed component | Procedure |
 | --- | --- |

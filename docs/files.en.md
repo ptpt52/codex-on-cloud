@@ -133,6 +133,8 @@ See the [file transfer benchmark](file-performance.en.md) for isolated measureme
 
 `GET /api/files` advertises `uploadProtocol: 1` and returns a file `version`. The panel also advertises `fileProgressProtocol: 1`. An HTTPS upload may include a random 32-hex-digit `X-Codex-Transfer-Id`. The original session can query the read-only `/api/file-progress/<id>` for bytes received by the node.
 
+For HTTPS downloads, use the HTTP status and `code` to identify invalid parameters (`400 invalid_file_name` and `400 invalid_file_version`) or a changed file version (`412 file_version_changed`). Refresh the directory before choosing a version again.
+
 Services that support deletion advertise `deleteProtocol: 1`. The administrator sends `{name, version}` as JSON in a POST to `/api/files/delete` with session, Origin and CSRF checks. An existing direct service connection uses the fixed `file-delete` control action to reach the same API. The panel sends DELETE to the private file service with the exact `If-Match` version. Extra fields or a missing version return 400. A changed or missing file returns 412. An upload holding the lock returns 409. A successful response includes `ok: true` and the original filename. A sent request never retries on another channel.
 
 Both upload transports use the same modes.

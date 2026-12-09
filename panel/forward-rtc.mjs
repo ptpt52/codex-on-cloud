@@ -1,10 +1,9 @@
 import { RTCPeerConnection } from 'werift';
 import { peerAddress, rtcIceConfiguration } from './rtc-network.mjs';
 import { rtcDirectKind } from './public/rtc-stats.js';
-import { guardIceAgent } from './rtc-guard.mjs';
+import { attachWeriftGuards } from './werift-guards.mjs';
 import { createRTCTrickle, rtcTrickleRequest } from './rtc-trickle.mjs';
 import { forwardChannel } from './forward-channel.mjs';
-import { guardSCTP } from './rtc-sctp.mjs';
 import { createFlowBudget } from './flow-budget.mjs';
 import { createRTCWriter } from './rtc-writer.mjs';
 import { validTransferWindow } from './public/transfer-window.js';
@@ -82,8 +81,7 @@ export function createForwardPeer({ address, ipv6Address, alternateAddress, remo
     async answer(offer, initialTrickleOffer) {
       try {
         await pc.setRemoteDescription(offer);
-        guardSCTP(pc.sctpTransport?.sctp, authorized, () => { void handle.destroy('buffer_limit'); });
-        for (const transport of pc.iceTransports) guardIceAgent(transport.connection, { valid: authorized, allowed, stun, alternateAddress });
+        attachWeriftGuards(pc, { valid: authorized, allowed, stun, alternateAddress, failed: () => { void handle.destroy('buffer_limit'); } });
         if (!authorized()) throw new Error('Revoked');
         await pc.setLocalDescription(await pc.createAnswer());
         if (!authorized() || Buffer.byteLength(pc.localDescription.sdp) > 32768) throw new Error('Revoked or oversized');

@@ -1,6 +1,6 @@
 import { ROUTE_AUTH_LIMITS } from './protocol.mjs';
 
-export const SELFHOST_VERSIONS = Object.freeze({ node: '24.22.2', caddy: '2.6.2', caddyPackage: '2.6.2-6ubuntu0.24.04.3', frp: '0.72.0', coturn: '4.6.1-1build4', certbot: '2.9.0-1' });
+export const SELFHOST_VERSIONS = Object.freeze({ node: '24.22.2', caddy: '2.6.2', frp: '0.72.0', coturn: '4.6.1', certbot: '2.9.0' });
 const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])$/i;
 const validPort = port => Number.isInteger(port) && port > 1024 && port < 65536;
 

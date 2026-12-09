@@ -19,6 +19,7 @@ import { serverUpdate } from '../selfhost/server-update.mjs';
 import { acquireFileLock } from '../native/file-lock.mjs';
 import { readResponseBytes } from '../native/response-body.mjs';
 import { checkCenterRollbackListeners } from '../selfhost/listeners.mjs';
+import { selfhostPackages } from './selfhost-packages.mjs';
 
 const exec = promisify(execFile), project = fileURLToPath(new URL('../', import.meta.url));
 const ROOT = '/opt/codex-selfhost', ETC = '/etc/codex-selfhost', DATA = '/var/lib/codex-selfhost', SERVICE = 'codex-selfhost';
@@ -30,6 +31,7 @@ const UPDATE_FILES = [
   ...SERVICES.map(file => join('/etc/systemd/system', file)), CERT_HOOK,
 ];
 const updateOptions = () => ({ directory: join(ROOT, 'update-backup'), files: UPDATE_FILES,
+  binaries: ['node', 'frps', 'caddy'].map(file => join(ROOT, 'bin', file)),
   application: { current: join(ROOT, 'app'), previous: join(ROOT, 'app.previous'), failed: join(ROOT, 'app.failed') }, services: SERVICES, applicationServices: ['codex-selfhost-center.service', 'codex-selfhost-frps.service'], run: command });
 const ARCHITECTURES = {
   x64: { node: 'x64', nodeSha: '48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75', frp: 'amd64', frpArchiveSha: 'daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804', frpsSha: '4ad311e0630cf12945041143b926f515458836e896ff93c253d43c98cf304b89' },
@@ -116,15 +118,23 @@ async function installArchive({ bytes, archiveName, members, source, destination
   } finally { await unlink(archive).catch(() => {}); await rm(unpack, { recursive: true, force: true }); }
 }
 
-async function installBinaries({ caddyFile, frpsFile } = {}) {
+async function installedVersion(name, expected, updateBinaries) {
+  const file = join(ROOT, 'bin', name);
+  const info = await lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (!info) return false;
+  if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022)) throw Error('中心二进制类型、属主或权限无效：' + file);
+  const result = await command(file, ['--version'], { timeout: 10000 });
+  if (result.ok && result.stdout === expected) return true;
+  if (!updateBinaries) throw Error('已有 ' + file + ' 与固定版本 ' + expected + ' 不一致，请明确使用 --update-binaries');
+  return false;
+}
+
+async function installBinaries({ caddyFile, frpsFile, hasNode, hasFrps }) {
   const arch = ARCHITECTURES[process.arch]; if (!arch) throw Error('中心安装仅支持 x86_64 或 arm64');
-  await mkdir(join(ROOT, 'bin'), { recursive: true, mode: 0o755 });
-  const matches = async (file, args, expected) => { const result = await command(file, args); if (result.ok && result.stdout.includes(expected)) return true; const exists = await command('test', ['-e', file]); if (exists.ok) throw Error('已有 ' + file + ' 与固定版本 ' + expected + ' 不一致，拒绝覆盖'); return false; };
-  const hasNode = await matches(join(ROOT, 'bin', 'node'), ['--version'], 'v' + SELFHOST_VERSIONS.node);
-  const hasFrps = await matches(join(ROOT, 'bin', 'frps'), ['--version'], SELFHOST_VERSIONS.frp);
   if (!hasNode) {
-  const nodeArchive = await download(`https://nodejs.org/dist/v${SELFHOST_VERSIONS.node}/node-v${SELFHOST_VERSIONS.node}-linux-${arch.node}.tar.xz`, 'sha256', arch.nodeSha);
-  await installArchive({ bytes: nodeArchive, archiveName: 'node.tar.xz', members: [`node-v${SELFHOST_VERSIONS.node}-linux-${arch.node}/bin/node`], source: `node-v${SELFHOST_VERSIONS.node}-linux-${arch.node}/bin/node`, destination: join(ROOT, 'bin', 'node'), verify: () => {}, tarFlag: '-xJf' });
+    const nodeArchive = await download(`https://nodejs.org/dist/v${SELFHOST_VERSIONS.node}/node-v${SELFHOST_VERSIONS.node}-linux-${arch.node}.tar.xz`, 'sha256', arch.nodeSha);
+    const member = `node-v${SELFHOST_VERSIONS.node}-linux-${arch.node}/bin/node`;
+    await installArchive({ bytes: nodeArchive, archiveName: 'node.tar.xz', members: [member], source: member, destination: join(ROOT, 'bin', 'node'), verify: () => {}, tarFlag: '-xJf' });
   }
   if (!hasFrps) {
     if (frpsFile) {
@@ -137,7 +147,7 @@ async function installBinaries({ caddyFile, frpsFile } = {}) {
   }
   const sourceCaddy = caddyFile || '/usr/bin/caddy';
   const caddyVersion = await command(sourceCaddy, ['version']);
-  if (!caddyVersion.ok || !caddyVersion.stdout.includes(SELFHOST_VERSIONS.caddy)) throw Error('Caddy 版本必须为固定版本 ' + SELFHOST_VERSIONS.caddy);
+  if (!caddyVersion.ok || caddyVersion.stdout.split(/\s+/, 1)[0].replace(/^v/, '') !== SELFHOST_VERSIONS.caddy) throw Error('Caddy 版本必须为固定版本 ' + SELFHOST_VERSIONS.caddy);
   const caddyBytes = await readFile(sourceCaddy);
   if (caddyBytes.length > 128 * 1024 * 1024) throw Error('Caddy 二进制超过 128 MiB');
   await safeWrite(join(ROOT, 'bin', 'caddy'), caddyBytes, 0o755);
@@ -228,7 +238,7 @@ async function installImportedCertificate({ domain, certText, keyText }) {
   await safeWrite(join(ETC, 'tls', 'turn-privkey.pem'), keyText, 0o640, 0, turnGid);
 }
 
-async function configure({ domain, email, publicIp, privateIp, certFile, keyFile, caddyFile, frpsFile, helpFile, configureUfw = false, sshCidr, adminCidr }) {
+async function configure({ domain, email, publicIp, privateIp, certFile, keyFile, caddyFile, frpsFile, updateBinaries, helpFile, configureUfw = false, sshCidr, adminCidr }) {
   if (process.platform !== 'linux' || process.getuid?.() !== 0) throw Error('中心安装必须以 root 运行');
   if (configureUfw && !sshCidr) throw Error('配置 UFW 时必须用 --ssh-cidr 指定允许 SSH 的运维网段');
   const helpPage = helpFile ? await readHelpPage(resolve(helpFile)) : null;
@@ -249,14 +259,18 @@ async function configure({ domain, email, publicIp, privateIp, certFile, keyFile
   const lease = await acquireFileLock(join(ROOT, 'update.lock'));
   let update;
   try {
+    const hasNode = await installedVersion('node', 'v' + SELFHOST_VERSIONS.node, updateBinaries);
+    const hasFrps = await installedVersion('frps', SELFHOST_VERSIONS.frp, updateBinaries);
     update = await serverUpdate(updateOptions());
     await requiredCommand('apt-get', ['update'], { timeout: 300000 });
-    await requiredCommand('apt-get', ['install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'tar', 'xz-utils', `caddy=${SELFHOST_VERSIONS.caddyPackage}`, `certbot=${SELFHOST_VERSIONS.certbot}`, `coturn=${SELFHOST_VERSIONS.coturn}`], { timeout: 300000 });
+    const packages = await selfhostPackages(caddyFile ? ['certbot', 'coturn'] : ['caddy', 'certbot', 'coturn']);
+    await requiredCommand('apt-get', ['install', '-y', '--no-install-recommends', '--no-remove', 'ca-certificates', 'curl', 'tar', 'xz-utils', ...packages], { timeout: 300000 });
     await command('systemctl', ['disable', '--now', 'coturn']);
     await command('systemctl', ['disable', '--now', 'caddy']);
     const { uid, gid } = await ensureUser();
     for (const [path, mode, owner, group] of [[ROOT, 0o755, 0, 0], [join(ROOT, 'bin'), 0o755, 0, 0], [ETC, 0o750, 0, gid], [DATA, 0o750, uid, gid], [join(DATA, 'acme'), 0o755, 0, 0], [join(DATA, 'center'), 0o700, uid, gid], [join(ETC, 'tls'), 0o750, 0, gid]]) await ensureDirectory(path, mode, owner, group);
-    await installBinaries({ caddyFile, frpsFile }); await copyApplication(() => update.applicationChanging());
+    await installBinaries({ caddyFile, frpsFile, hasNode, hasFrps });
+    await copyApplication(() => update.applicationChanging());
     if (helpPage) await safeWrite(join(ETC, 'help.html'), helpPage, 0o640, 0, gid);
     for (const [file, bytes] of [['admin_password', randomBytes(32).toString('hex') + '\n'], ['frp_token', randomBytes(32).toString('hex') + '\n'], ['frps_admin_password', randomBytes(24).toString('hex') + '\n'], ['turn_secret', randomBytes(32).toString('hex') + '\n']]) {
       try { await lstat(join(ETC, file)); } catch (error) { if (error.code !== 'ENOENT') throw error; await safeWrite(join(ETC, file), bytes, 0o600, uid, gid); }
@@ -313,7 +327,7 @@ async function configure({ domain, email, publicIp, privateIp, certFile, keyFile
       if (update.committed) throw Error('更新已生效，但备份清理未完成：' + error.message + '。请运行 sudo ./scripts/selfhost-server.sh recover');
       try { await update.rollback(); }
       catch (failure) { throw Error(error.message + '；恢复未完成：' + failure.message + '。请运行 sudo ./scripts/selfhost-server.sh recover'); }
-      throw Error(error.message + '；原配置、应用与服务状态已恢复');
+      throw Error(error.message + '；原配置、应用、中心二进制和服务状态已恢复');
     }
     throw error;
   } finally { await lease.release(); }
@@ -332,10 +346,10 @@ async function status() {
 try {
   if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
     const commandName = process.argv[2] || 'status', { values } = parseArgs({ args: process.argv.slice(3), options: {
-      domain: { type: 'string' }, email: { type: 'string' }, 'public-ip': { type: 'string' }, 'private-ip': { type: 'string' }, 'cert-file': { type: 'string' }, 'key-file': { type: 'string' }, 'caddy-file': { type: 'string' }, 'frps-file': { type: 'string' }, 'help-file': { type: 'string' }, 'configure-ufw': { type: 'boolean' }, 'ssh-cidr': { type: 'string' }, 'admin-cidr': { type: 'string' }, help: { type: 'boolean' },
+      domain: { type: 'string' }, email: { type: 'string' }, 'public-ip': { type: 'string' }, 'private-ip': { type: 'string' }, 'cert-file': { type: 'string' }, 'key-file': { type: 'string' }, 'caddy-file': { type: 'string' }, 'frps-file': { type: 'string' }, 'help-file': { type: 'string' }, 'configure-ufw': { type: 'boolean' }, 'update-binaries': { type: 'boolean' }, 'ssh-cidr': { type: 'string' }, 'admin-cidr': { type: 'string' }, help: { type: 'boolean' },
     } });
-    if (values.help) console.log('用法：\nsudo ./scripts/selfhost-server.sh install --domain 节点中心域名 --public-ip 服务器公网IPv4 --email 证书通知邮箱\nsudo ./scripts/selfhost-server.sh install --domain 节点中心域名 --public-ip 服务器公网IPv4 --cert-file fullchain.pem --key-file privkey.pem\n可选：--private-ip TURN私网IPv4；不填时按默认路由自动识别\n可选帮助页：--help-file /path/help.html（复制到配置目录，省略时保留已有页面）\n可选本地固定版本二进制：--frps-file /path/frps --caddy-file /path/caddy\n可选：--admin-cidr 管理网段1,管理网段2（或 none 清除） --configure-ufw --ssh-cidr 运维网段\n未传 --admin-cidr 时沿用已保存或旧 Caddyfile 中的管理网段。\n或 sudo ./scripts/selfhost-server.sh status\n更新失败恢复：sudo ./scripts/selfhost-server.sh recover\nTURN 首版固定使用 IPv4；IPv6 直连仍由浏览器与节点 ICE 独立协商。默认不修改防火墙。');
-    else if (commandName === 'install') console.log(JSON.stringify(await configure({ domain: values.domain, email: values.email, publicIp: values['public-ip'], privateIp: values['private-ip'], certFile: values['cert-file'], keyFile: values['key-file'], caddyFile: values['caddy-file'], frpsFile: values['frps-file'], helpFile: values['help-file'], configureUfw: values['configure-ufw'], sshCidr: values['ssh-cidr'], adminCidr: values['admin-cidr'] }), null, 2));
+    if (values.help) console.log('用法：\nsudo ./scripts/selfhost-server.sh install --domain 节点中心域名 --public-ip 服务器公网IPv4 --email 证书通知邮箱\nsudo ./scripts/selfhost-server.sh install --domain 节点中心域名 --public-ip 服务器公网IPv4 --cert-file fullchain.pem --key-file privkey.pem\n可选：--private-ip TURN私网IPv4；不填时按默认路由自动识别\n可选帮助页：--help-file /path/help.html（复制到配置目录，省略时保留已有页面）\n可选本地固定版本二进制：--frps-file /path/frps --caddy-file /path/caddy\n显式升级已有固定二进制：在 install 中添加 --update-binaries\n可选：--admin-cidr 管理网段1,管理网段2（或 none 清除） --configure-ufw --ssh-cidr 运维网段\n未传 --admin-cidr 时沿用已保存或旧 Caddyfile 中的管理网段。\n或 sudo ./scripts/selfhost-server.sh status\n更新失败恢复：sudo ./scripts/selfhost-server.sh recover\nTURN 首版固定使用 IPv4；IPv6 直连仍由浏览器与节点 ICE 独立协商。默认不修改防火墙。');
+    else if (commandName === 'install') console.log(JSON.stringify(await configure({ domain: values.domain, email: values.email, publicIp: values['public-ip'], privateIp: values['private-ip'], certFile: values['cert-file'], keyFile: values['key-file'], caddyFile: values['caddy-file'], frpsFile: values['frps-file'], updateBinaries: values['update-binaries'], helpFile: values['help-file'], configureUfw: values['configure-ufw'], sshCidr: values['ssh-cidr'], adminCidr: values['admin-cidr'] }), null, 2));
     else if (commandName === 'rollback') {
       if (process.platform !== 'linux' || process.getuid?.() !== 0) throw Error('中心回滚必须以 root 运行');
       const lease = await acquireFileLock(join(ROOT, 'update.lock'));

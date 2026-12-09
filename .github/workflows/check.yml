@@ -19,6 +19,37 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      docs-only: ${{ steps.scope.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [[ "$EVENT" == pull_request ]]; then
+            path_list="$RUNNER_TEMP/codex-check-paths"
+            git diff --no-renames --name-only -z HEAD^1 HEAD > "$path_list"
+            if [[ -s "$path_list" ]]; then
+              docs_only=true
+              while IFS= read -r -d '' path; do
+                case "$path" in
+                  docs/*.md|README.md|README.en.md|AGENTS.md|AGENTS.en.md) ;;
+                  *) docs_only=false; break ;;
+                esac
+              done < "$path_list"
+            fi
+          fi
+          echo "docs-only=$docs_only" >> "$GITHUB_OUTPUT"
+
   gateway:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -100,7 +131,12 @@ jobs:
       - name: Prepare reliable Ubuntu package sources
         timeout-minutes: 3
         run: sudo --preserve-env=GITHUB_ACTIONS python3 .github/scripts/prepare-apt.py
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends caddy=2.6.2-6ubuntu0.24.04.3 coturn=4.6.1-1build4 iproute2 nftables
+      - name: Install compatible Ubuntu package revisions
+        run: |
+          sudo apt-get update
+          pins=$(node scripts/selfhost-packages.mjs caddy coturn)
+          mapfile -t packages <<< "$pins"
+          sudo apt-get install -y --no-install-recommends --no-remove "${packages[@]}" iproute2 nftables
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:selfhost:edge
@@ -110,6 +146,8 @@ jobs:
       - run: npm run test:forward:entry
 
   browsers:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     name: browsers (${{ matrix.target }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -191,6 +229,8 @@ jobs:
           if-no-files-found: ignore
 
   chromium-regression:
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     name: chromium-regression (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     timeout-minutes: 40

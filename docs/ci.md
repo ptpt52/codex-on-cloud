@@ -8,7 +8,7 @@
 
 | 作业 | 主要检查 |
 | --- | --- |
-| backend | 脚本语法、Node、Python、Go race／vet／mod verify、actionlint |
+| backend | 脚本语法、ESLint、流控预算类型、版本和兼容清单、双语链接、Node、Python、Go race／vet／mod verify、actionlint |
 | gateway | 固定 Wrangler／workerd、SQLite、HTTP／WSS 和路由持久化 |
 | terminal | 最小生产依赖、隔离 tmux／PTY、终端生命周期 |
 | selfhost | 真实 Caddy / coturn、TLS 与 Cookie 路由、强制 relay、真实 Go 助手的节点路径转发、隔离 Linux NAT 打洞 |
@@ -18,7 +18,7 @@
 
 版本和时限以工作流与锁文件为准。失败产物由 Actions 保留，可能包含临时测试实例的截图与 trace，不使用生产账号或 Token。
 
-Chromium 电脑和手机、Firefox 电脑，以及 WebKit 的电脑、手机和平板配置各有两个分片，每片使用一个 worker。浏览器矩阵最多同时运行五项作业。分片覆盖完整规格，单项用例仍使用各自的期限。
+Chromium 的电脑、手机和平板，Firefox 电脑，以及 WebKit 的电脑、手机和平板配置各有两个分片，每片使用一个 worker。浏览器矩阵最多同时运行五项作业。仅修改文档的 PR 跳过这套矩阵与独立的 Chromium 回归，合并后的推送和手动触发仍运行两套检查。
 
 ## 本地执行
 

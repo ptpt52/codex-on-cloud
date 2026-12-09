@@ -25,6 +25,11 @@ async function harness(t, { active = [], installed = true, failure = '', bus = '
       if(args.includes('is-active'))return{status:active.includes(args.at(-1))||calls.some(c=>c.args.includes('start'))?0:3};
       if(command==='npm'&&args[0]==='ls')return{status:installed?0:1};
       if(args.includes(failure))return{status:1};
+      if(command==='npm'&&args[0]==='ci'&&args.includes('--prefix')){
+        const staged = join(args[args.indexOf('--prefix')+1],'node_modules');
+        await mkdir(staged);
+        await writeFile(join(staged,'revision'),'new');
+      }
       if(command==='go')return{status:goVersion?0:1,stdout:goVersion};
       if(args[0]==='scripts/setup.mjs'){
         await mkdir(join(root,'secrets'),{recursive:true});
@@ -63,6 +68,30 @@ test('terminal-only deployment installs minimal packages and production JS witho
   assert.match(units.get('codex-cloud-terminal.service'),/Restart=no/);
   assert.ok(h.calls.every(c=>c.capture||!c.args.some(arg=>/codex-cloud-(desktop|actions)/.test(arg))));
   assert.ok(h.logs.some(text => text.includes('npm run verify:deployment')));
+});
+
+test('an explicit dependency update stages the new lockfile without restarting the task host', async t => {
+  const active = ['codex-cloud-terminal.service','codex-cloud-panel.service'];
+  const h = await harness(t, { active, installed: false });
+  for (const name of ['package.json', 'package-lock.json']) await writeFile(join(h.root, name), '{}');
+  await mkdir(join(h.root,'node_modules')); await writeFile(join(h.root,'node_modules/revision'),'old');
+  await deploy(options(['--mode','terminal','--update-deps']), h.context);
+  assert.equal(await readFile(join(h.root,'node_modules/revision'),'utf8'),'new');
+  assert(h.calls.some(call => call.command === 'npm' && call.args[0] === 'ci' && call.args.includes('--prefix') && call.args.includes('--omit=dev')));
+  assert(!h.calls.some(call => call.args.includes('restart') && call.args.includes('codex-cloud-terminal.service')));
+  assert(h.healthy);
+  await assert.rejects(stat(join(h.root,'.node-modules-update')), {code:'ENOENT'});
+});
+
+test('an interrupted swap restores the old tree and failed staging never replaces it', async t => {
+  const h = await harness(t, { active: ['codex-cloud-desktop.service'], failure: 'ci' });
+  for (const name of ['package.json', 'package-lock.json']) await writeFile(join(h.root, name), '{}');
+  const previous = join(h.root,'.node-modules-update/previous');
+  await mkdir(previous,{recursive:true}); await writeFile(join(previous,'revision'),'old');
+  await assert.rejects(deploy(options(['--update-deps']),h.context),/安装|暂存/);
+  assert.equal(await readFile(join(h.root,'node_modules/revision'),'utf8'),'old');
+  assert(!h.calls.some(call => call.args.includes('restart')));
+  await assert.rejects(stat(join(h.root,'.node-modules-update')),{code:'ENOENT'});
 });
 
 test('deployment mode is retained on rerun and a requested conversion stops before installing or touching services', async t => {
@@ -220,7 +249,7 @@ test('explicit opt-out and disabled WebRTC preserve WSL settings, and failed pre
 test('first deployment installs locked dependencies and initializes, enables and starts services before checking readiness',async t=>{
   const h=await harness(t);await deploy({},h.context);
   const actions=h.calls.filter(c=>!c.capture).map(c=>c.args);
-  assert.deepEqual(actions,[['ci'],['scripts/setup.mjs'],['scripts/native.mjs','install'],['scripts/native.mjs','start']]);
+  assert.deepEqual(actions,[['ci','--omit=dev'],['scripts/setup.mjs'],['scripts/native.mjs','install'],['scripts/native.mjs','start']]);
   assert.equal(h.healthy,true);assert.ok(h.logs.some(line=>line.includes('部署完成')));
   assert.ok(h.calls.every(c=>c.command!=='sudo'&&!c.args.includes('restart')));
 });

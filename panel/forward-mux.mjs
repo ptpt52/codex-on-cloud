@@ -5,6 +5,13 @@ import { forwardChannel, DIRECT_CHUNK } from './forward-channel.mjs';
 // stream retains the same four-record credit window as a direct data channel;
 // a paused target never pauses the physical WebSocket or another rule.
 export const MUX_LIMITS = Object.freeze({ streams: 128, buffer: 1024 * 1024, queue: 16 * 1024 * 1024, opens: 256, header: 5 });
+export function encodeForwardMuxFrame(op, id, bytes) {
+  const frame = Buffer.allocUnsafe(MUX_LIMITS.header + bytes.length);
+  frame[0] = op;
+  frame.writeUInt32BE(id, 1);
+  bytes.copy(frame, MUX_LIMITS.header);
+  return frame;
+}
 const signal = () => {
   const events = new EventEmitter();
   return { subscribe(fn) { events.on('value', fn); return { unSubscribe: () => events.off('value', fn) }; }, emit(value) { events.emit('value', value); } };
@@ -32,11 +39,12 @@ export function createForwardMux(ws, { valid, healthy, connect }) {
   function send(op, id, bytes = Buffer.alloc(0)) {
     if (ended || !valid() || ws.readyState !== 1 || bytes.length > DIRECT_CHUNK || ws.bufferedAmount > MUX_LIMITS.buffer) throw Error('Mux unavailable');
     const group = queues.get(id) || { frames: [], bytes: 0 };
-    if (group.frames.length >= 32 || group.bytes + bytes.length + 5 > 256 * 1024 || queued + bytes.length + 5 > MUX_LIMITS.queue || !queues.has(id) && queues.size >= 256) throw Error('Mux queue limit');
-    const frame = Buffer.allocUnsafe(5 + bytes.length); frame[0] = op; frame.writeUInt32BE(id, 1); bytes.copy(frame, 5);
+    const size = MUX_LIMITS.header + bytes.length;
+    if (group.frames.length >= 32 || group.bytes + size > 256 * 1024 || queued + size > MUX_LIMITS.queue || !queues.has(id) && queues.size >= 256) throw Error('Mux queue limit');
+    const frame = encodeForwardMuxFrame(op, id, bytes);
     // ACKs acknowledge the opposite direction, outside the business sequence.
     // They can precede queued data, but must keep their own increasing order.
-    const ack = value => value[0] === 1 && /^\{"type":"ack","id":\d+\}$/.test(value.subarray(5).toString());
+    const ack = value => value[0] === 1 && /^\{"type":"ack","id":\d+\}$/.test(value.subarray(MUX_LIMITS.header).toString());
     if (ack(frame)) {
       let at = 0; while (at < group.frames.length && ack(group.frames[at])) at++;
       group.frames.splice(at, 0, frame);
@@ -50,8 +58,8 @@ export function createForwardMux(ws, { valid, healthy, connect }) {
     channels.clear();
   }
   function receive(frame) {
-    if (ended || !valid() || frame.length < 5 || frame.length > DIRECT_CHUNK + 5) throw Error('Invalid mux frame');
-    const op = frame[0], id = frame.readUInt32BE(1), bytes = frame.subarray(5);
+    if (ended || !valid() || frame.length < MUX_LIMITS.header || frame.length > DIRECT_CHUNK + MUX_LIMITS.header) throw Error('Invalid mux frame');
+    const op = frame[0], id = frame.readUInt32BE(1), bytes = frame.subarray(MUX_LIMITS.header);
     if (!id || id > 2147483647 || ![1, 2, 3, 4].includes(op)) throw Error('Invalid mux frame');
     if (op === 4) {
       if (id <= last || bytes.length) throw Error('Reused mux stream');

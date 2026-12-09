@@ -25,10 +25,8 @@ const dependencies = new Map([
   ['xauth', 'xauth'], ['xdpyinfo', 'x11-utils'], ['xprop', 'x11-utils'], ['xwininfo', 'x11-utils'], ['dbus-run-session', 'dbus'],
   ['python3', 'python3'], ['codex', null],
 ]);
-if (config.mode === 'terminal') {
-  for (const name of [...dependencies.keys()]) if (!['tmux', 'python3'].includes(name)) dependencies.delete(name);
-  dependencies.set('flock', 'util-linux');
-}
+if (config.mode === 'terminal') for (const name of [...dependencies.keys()]) if (!['tmux', 'python3'].includes(name)) dependencies.delete(name);
+dependencies.set('flock', 'util-linux');
 if (config.env.TUNNEL_DNS_SERVERS?.trim()) {
   dependencies.set('unshare', 'util-linux');
   dependencies.set('mount', 'mount');
@@ -78,8 +76,8 @@ async function doctor() {
     if (probe.status !== 0) throw new Error('独立 DNS 需要允许非特权 user/mount namespace；也可修复系统 DNS 后移除 TUNNEL_DNS_SERVERS');
   }
   if (config.mode !== 'terminal') {
-    try { await access(join(config.root, 'node_modules', '@novnc', 'novnc', 'core', 'rfb.js')); }
-    catch { throw Error('桌面模式需要 noVNC，请运行 npm ci（不要省略 optional 依赖）'); }
+    try { await access(join(config.root, 'panel', 'public', 'vendor', 'novnc-bundle.js')); }
+    catch { throw Error('缺少仓库提供的 noVNC 浏览器包，请核对代码是否完整'); }
     const check = spawnSync('x11vnc', ['-help'], { env: { ...process.env, PATH: path }, encoding: 'utf8' });
     if (!`${check.stdout}${check.stderr}`.includes('-inetd')) throw new Error('x11vnc 必须支持 -inetd');
   }

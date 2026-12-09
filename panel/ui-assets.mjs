@@ -7,7 +7,6 @@ import { normalizeEntryBasePath } from './entry-path.mjs';
 import { createLoginIdentity, renderLoginForm } from './login-identity.mjs';
 
 const PUBLIC = new URL('./public/', import.meta.url);
-export const NOVNC_VERSION = '1.7.0';
 export const STATIC_CACHE = 'private, max-age=86400, immutable';
 export const UI_LIMITS = Object.freeze({ file: 4 * 1024 * 1024, total: 16 * 1024 * 1024, generations: 4 });
 export const ASSETS = new Map([
@@ -62,6 +61,7 @@ export const ASSETS = new Map([
   ['/shortcuts.js', ['shortcuts.js', 'text/javascript; charset=utf-8']],
   ['/shortcut-menu.js', ['shortcut-menu.js', 'text/javascript; charset=utf-8']],
   ['/health.js', ['health.js', 'text/javascript; charset=utf-8']],
+  ['/connection-trace-ui.js', ['connection-trace-ui.js', 'text/javascript; charset=utf-8']],
   ['/connection-trace.js', ['connection-trace.js', 'text/javascript; charset=utf-8']],
   ['/input-notices.js', ['input-notices.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -71,22 +71,16 @@ export const ASSETS = new Map([
   ['/desktop/index.html', ['viewer.html', 'text/html; charset=utf-8']],
   ['/desktop/viewer.js', ['viewer.js', 'text/javascript; charset=utf-8']],
   ['/desktop/desktop-pointer.js', ['desktop-pointer.js', 'text/javascript; charset=utf-8']],
-  ['/desktop/rtc.js', ['rtc.js', 'text/javascript; charset=utf-8']],
-  ['/desktop/transport-policy.js', ['transport-policy.js', 'text/javascript; charset=utf-8']],
   ['/desktop/frame-hold.js', ['frame-hold.js', 'text/javascript; charset=utf-8']],
   ['/desktop/first-frame.js', ['first-frame.js', 'text/javascript; charset=utf-8']],
   ['/desktop/stream-client.js', ['stream-client.js', 'text/javascript; charset=utf-8']],
-  ['/desktop/rtc-stats.js', ['rtc-stats.js', 'text/javascript; charset=utf-8']],
-  ['/desktop/rtc-address.js', ['rtc-address.js', 'text/javascript; charset=utf-8']],
   ['/desktop/viewer.css', ['viewer.css', 'text/css; charset=utf-8']],
   ['/terminal/index.html', ['terminal.html', 'text/html; charset=utf-8']],
   ['/terminal/terminal.js', ['terminal.js', 'text/javascript; charset=utf-8']],
   ['/terminal/terminal-health.js', ['terminal-health.js', 'text/javascript; charset=utf-8']],
-  ['/terminal/health.js', ['health.js', 'text/javascript; charset=utf-8']],
   ['/terminal/terminal-rtc.js', ['terminal-rtc.js', 'text/javascript; charset=utf-8']],
   ['/terminal/terminal-history.js', ['terminal-history.js', 'text/javascript; charset=utf-8']],
   ['/terminal/terminal-history-style.js', ['terminal-history-style.js', 'text/javascript; charset=utf-8']],
-  ['/terminal/terminal-history-limits.js', ['terminal-history-limits.js', 'text/javascript; charset=utf-8']],
   ['/terminal/terminal.css', ['terminal.css', 'text/css; charset=utf-8']],
   ['/terminal/xterm.js', ['../../node_modules/@xterm/xterm/lib/xterm.js', 'text/javascript; charset=utf-8']],
   ['/terminal/fit.js', ['../../node_modules/@xterm/addon-fit/lib/addon-fit.js', 'text/javascript; charset=utf-8']],
@@ -96,6 +90,12 @@ export const ASSETS = new Map([
 // Keep the public shell aligned with the asset allowlist. The authenticated
 // viewer namespaces and the worker script itself stay outside the cache.
 export const isViewerAsset = route => route.startsWith('/desktop/') || route.startsWith('/terminal/');
+// These modules also use relative imports when loaded directly by Node tests.
+// Resolve them to the same browser URL as the workbench's imports.
+const moduleAliases = {
+  '/terminal/health.js': '/health.js',
+  '/terminal/terminal-history-limits.js': '/terminal-history-limits.js',
+};
 const shellRoutes = [...ASSETS.keys()].filter(route => route !== '/sw.js' && !isViewerAsset(route));
 const shellPlaceholder = "'__UI_SHELL_URLS__'";
 
@@ -117,7 +117,7 @@ async function checkScripts(raw) {
     const timer = setTimeout(() => child.kill(), 10000);
     child.stdin.on('error', () => {}); child.once('error', reject);
     child.once('close', code => { clearTimeout(timer); code === 0 ? resolve() : reject(Error('前端 JavaScript 语法或模块依赖校验失败')); });
-    child.stdin.end(JSON.stringify(sources));
+    child.stdin.end(JSON.stringify({ sources, aliases: moduleAliases }));
   });
 }
 export async function createUIAssets({ root = PUBLIC, validate = true, nodeId = '', gateway = false, gatewayOrigin = '', entryBasePath = '/', login = createLoginIdentity() } = {}) {
@@ -142,7 +142,6 @@ export async function createUIAssets({ root = PUBLIC, validate = true, nodeId = 
       const hash = createHash('sha256');
       hash.update('login-identity:v1:' + JSON.stringify(login));
       hash.update('offline-shell:v1:' + JSON.stringify(shellRoutes));
-      hash.update('novnc:' + NOVNC_VERSION);
       if (nodeId) hash.update('node:' + nodeId);
       if (gateway) hash.update('gateway:v1');
       if (gatewayOrigin) hash.update('gateway-origin:' + gatewayOrigin);
@@ -155,15 +154,11 @@ export async function createUIAssets({ root = PUBLIC, validate = true, nodeId = 
       for (const [route, [name]] of ASSETS) if (!(await boundedRead(new URL(name, root))).equals(raw.get(route).bytes)) throw Error('资源仍在修改，未发布；请完成文件更新后重试');
       const publicAssetPath = route => entryBasePath === '/' ? route : route === '/' ? entryBasePath : entryBasePath.slice(0, -1) + route;
       const versionedAssetPath = route => publicAssetPath(route) + '?ui=' + revision;
-      const imports = Object.fromEntries([...raw.keys()].filter(route => route.endsWith('.js') && route !== '/sw.js').flatMap(route => {
-        const value = versionedAssetPath(route);
+      const modules = [...raw.keys()].filter(route => route.endsWith('.js') && route !== '/sw.js').map(route => [route, route]);
+      const imports = Object.fromEntries([...modules, ...Object.entries(moduleAliases)].flatMap(([route, target]) => {
+        const value = versionedAssetPath(target);
         return [[route, value], [publicAssetPath(route), value]];
       }));
-      // A versioned prefix also pins noVNC's relative transitive imports. Keep
-      // both aliases so node subpaths share the same coherent module snapshot.
-      for (const prefix of ['/desktop/novnc/', publicAssetPath('/desktop/novnc/')]) imports[prefix] = publicAssetPath('/desktop/novnc/' + NOVNC_VERSION + '/');
-      const pinnedNoVNC = publicAssetPath('/desktop/novnc/' + NOVNC_VERSION + '/');
-      imports[pinnedNoVNC] = pinnedNoVNC;
       const importMap = JSON.stringify({ imports });
       const scriptHash = createHash('sha256').update(importMap).digest('base64');
       const prepared = new Map();

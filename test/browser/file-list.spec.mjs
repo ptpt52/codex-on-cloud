@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import { once } from 'node:events';
-import { fixture } from '../fixture.mjs';
+import { browserFixture as fixture } from '../fixture.mjs';
 test.use({ serviceWorkers: 'block' });
 async function login(page, app) { await page.goto(app.config.origin); await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click(); await expect(page.locator('#connection-status')).toContainText('终端在线'); }
 

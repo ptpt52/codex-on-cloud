@@ -353,11 +353,17 @@ func (c *relayChannel) frameContext(ctx context.Context, op byte, data []byte, d
 	if len(data) > chunkSize {
 		return failure("buffer_limit")
 	}
-	frame := make([]byte, 5+len(data))
+	return c.pool.writeContext(ctx, websocket.BinaryMessage, encodeRelayFrame(op, c.id, data), c.conn, deadline)
+}
+
+const relayFrameHeader = 5
+
+func encodeRelayFrame(op byte, id uint32, data []byte) []byte {
+	frame := make([]byte, relayFrameHeader+len(data))
 	frame[0] = op
-	binary.BigEndian.PutUint32(frame[1:5], c.id)
-	copy(frame[5:], data)
-	return c.pool.writeContext(ctx, websocket.BinaryMessage, frame, c.conn, deadline)
+	binary.BigEndian.PutUint32(frame[1:relayFrameHeader], id)
+	copy(frame[relayFrameHeader:], data)
+	return frame
 }
 func (c *relayChannel) sendDeadline(data []byte, text bool, deadline time.Time) error {
 	return c.sendContextDeadline(nil, data, text, deadline)
@@ -389,11 +395,11 @@ func (c *relayChannel) Close() error {
 	return nil
 }
 func (p *transportPool) receive(conn *websocket.Conn, frame []byte) error {
-	if len(frame) < 5 || len(frame) > chunkSize+5 {
+	if len(frame) < relayFrameHeader || len(frame) > chunkSize+relayFrameHeader {
 		return failure("protocol_error")
 	}
-	op, id := frame[0], binary.BigEndian.Uint32(frame[1:5])
-	data := frame[5:]
+	op, id := frame[0], binary.BigEndian.Uint32(frame[1:relayFrameHeader])
+	data := frame[relayFrameHeader:]
 	if id == 0 || id > 2147483647 || op != 1 && op != 2 && op != 3 && op != 5 || (op == 3 || op == 5) && len(data) != 0 {
 		return failure("protocol_error")
 	}

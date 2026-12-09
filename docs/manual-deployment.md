@@ -43,12 +43,12 @@ npm run setup -- --mode terminal
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   xvfb x11vnc xfwm4 xfdesktop4 xfce4-panel xfce4-settings xterm \
-  tmux xclip xdotool thunar xauth x11-utils dbus fontconfig fonts-noto-cjk python3
+  tmux xclip xdotool thunar xauth x11-utils dbus fontconfig fonts-noto-cjk python3 util-linux
 npm ci --omit=dev
 npm run setup -- --mode desktop
 ```
 
-桌面模式保留 optional 依赖中的 noVNC；不要使用 `--omit=optional` 或全局禁用 optional 依赖。开发测试需要开发依赖时使用完整 `npm ci`，但不要在已有任务运行期间重装依赖。
+桌面模式直接使用仓库预打包的 noVNC。开发或重建前端包时使用完整 `npm ci`。已有节点按[维护指南](operations.md#更新项目)更新依赖。
 
 两组初始化默认使用 `http://localhost:36080`。新部署若已确定独立 HTTPS 域名，可在所选 `setup` 命令后增加 `--origin https://desk.example.com`；后续按[Cloudflare 手动接入](cloudflare.md#手动接入已有-tunnel)完成入口。新网关或自建节点先保持本机入口，交由 `gateway:join` / `server:join` 写入最终配置。
 

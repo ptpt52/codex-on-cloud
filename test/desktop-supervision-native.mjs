@@ -1,7 +1,7 @@
 // Real desktop supervisor, isolated Xvfb/XFCE/xterm/tmux. Viewer spawn failure
 // must never terminate the display or existing task. No real Codex is started.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, cp, readFile, lstat, symlink, access, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, cp, readFile, writeFile, lstat, symlink, access, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -20,13 +20,13 @@ async function until(probe, message) {
 }
 const tmux = args => exec('tmux', ['-S', join(runtime, 'tmux.sock'), ...args], { timeout: 2000, maxBuffer: 4096 });
 try {
-  for (const path of [bin, home, join(root, 'panel/public')]) await mkdir(path, {recursive:true,mode:0o700});
+  for (const path of [bin, home, runtime, join(root, 'panel/public')]) await mkdir(path, {recursive:true,mode:0o700});
   for (const folder of ['native', 'desktop']) await cp(resolve(folder), join(root, folder), {recursive:true,filter:path=>!path.includes('__pycache__')});
   for (const file of ['package.json', 'package-lock.json']) await cp(resolve(file), join(root, file));
   await cp(resolve('panel/public/terminal-slots.js'), join(root, 'panel/public/terminal-slots.js'));
   // A broken interpreter on PATH can fall through to the installed binary.
   // Use a bounded isolated PATH with real dependencies and no x11vnc at all.
-  for(const command of ['Xvfb','xauth','xdpyinfo','xdotool','xrandr','xprop','dbus-run-session','dbus-daemon','bash','sh','xfwm4','xfsettingsd','xfconf-query','xfdesktop','xfce4-panel','xterm','tmux','python3','dirname','head','sleep','env','stty','tput','readlink','sed']){
+  for(const command of ['Xvfb','xauth','xdpyinfo','xdotool','xrandr','xprop','dbus-run-session','dbus-daemon','bash','sh','xfwm4','xfsettingsd','xfconf-query','xfdesktop','xfce4-panel','xterm','tmux','python3','dirname','head','sleep','env','stty','tput','readlink','sed','flock']){
     let executable;
     for(const directory of process.env.PATH.split(':')){const path=join(directory,command);if(await access(path,constants.X_OK).then(()=>true,()=>false)){executable=path;break;}}
     assert.ok(executable,'missing test dependency '+command);await symlink(executable,join(bin,command));
@@ -39,12 +39,15 @@ try {
   assert.ok(display,'need an unused isolated test display');
   const env={...process.env,HOME:home,PATH:bin,RUNTIME_DIR:runtime,WORKSPACE_DIR:join(root,'workspace'),DEPLOY_MODE:'desktop',DISPLAY_NUMBER:String(display),DESKTOP_SIZE:'800x800',MAX_TERMINALS:'4'};
   for(const key of ['TMUX','TMUX_PANE','BASH_ENV','ENV','DBUS_SESSION_BUS_ADDRESS','SESSION_MANAGER'])delete env[key];
+  await writeFile(join(runtime, 'desktop.pid'), String(process.pid), { mode: 0o600 });
   host=spawn(process.execPath,[join(root,'native/desktop.mjs')],{env,detached:true,stdio:['ignore','pipe','pipe']});
   host.on('error',error=>{output+=(error.code||'spawn failed');});
   for(const stream of [host.stdout,host.stderr])stream.on('data',bytes=>{output=(output+bytes.toString()).slice(-32768);});
   await until(()=>lstat(join(runtime,'vnc.sock')).then(s=>s.isSocket(),()=>false),'private VNC socket missing');
   let task;
   await until(async()=>{try{task=(await tmux(['display-message','-p','-t','=codex:0.0','#{pane_pid}'])).stdout.trim();return /^\d+$/.test(task);}catch{return false;}},'private task did not start');
+  assert.equal(await readFile(join(runtime, 'desktop.pid'), 'utf8'), String(host.pid));
+  await assert.rejects(exec(process.execPath, [join(root,'native/desktop.mjs')], { env, timeout: 4000 }), error => /已有桌面宿主持有运行锁/.test(error.stderr));
   const original=await readFile('/proc/'+task+'/stat','utf8');
   for(let attempt=1;attempt<=2;attempt++){
     const viewer=net.createConnection(join(runtime,'vnc.sock'));viewer.on('error',()=>{});await once(viewer,'connect');viewer.destroy();

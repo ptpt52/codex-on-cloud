@@ -14,9 +14,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / 'desktop'))
 spec = importlib.util.spec_from_file_location('web_terminal', ROOT / 'desktop' / 'web-terminal.py')
 terminal = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(terminal)
+try:
+    import terminal_history
+    import terminal_widths
+    spec.loader.exec_module(terminal)
+finally:
+    sys.path.pop(0)
 
 
 class TerminalCapabilitiesTests(unittest.TestCase):
@@ -41,7 +47,7 @@ class TerminalCapabilitiesTests(unittest.TestCase):
 
     def test_combining_cells_follow_the_running_server_version(self):
         for version, expected in [('2.6', 0), ('3.3a', 0), ('3.4', 21), ('3.5a', 21), ('3.6a', 32), ('invalid', 0)]:
-            self.assertEqual(terminal.combining_limit(version), expected)
+            self.assertEqual(terminal_widths.combining_limit(version), expected)
 
     def test_even_columns_are_only_requested_for_tmux_26(self):
         for version in ['2.6', '2.6a']:
@@ -356,7 +362,7 @@ class TerminalHistoryTests(unittest.TestCase):
         self.assertEqual(identity, self.run_tmux('display-message', '-p', '-t', self.pane, '#{pane_id}:#{pane_pid}').stdout)
 
     def test_scan_overflow_fails_without_ending_the_pane(self):
-        with patch.object(terminal, 'HISTORY_SCAN_BYTES', 1024):
+        with patch.object(terminal_history, 'HISTORY_SCAN_BYTES', 1024):
             with self.assertRaisesRegex(ValueError, 'scan limit'):
                 terminal.history_snapshot(self.socket, self.pane)
         self.assertEqual(self.run_tmux('display-message', '-p', '-t', self.pane, '#{pane_dead}').stdout.strip(), '0')

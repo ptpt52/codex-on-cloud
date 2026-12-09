@@ -10,6 +10,8 @@ npm run reload-ui
 
 The command verifies the complete asset set through the private local interface before switching the published UI revision. The task host keeps running. Open pages can finish their work. When the page offers the update, save any drafts and refresh manually.
 
+The panel creates `ui-reload.sock` in its private runtime directory when it starts. An existing installation moves to this location after a normal panel update.
+
 ## Choose the update scope
 
 Use the UI-only command for changes to existing HTML, CSS and browser scripts. For backend, permission, protocol, file service or helper changes, update the components listed in the [maintenance table](operations.en.md#update-the-project).

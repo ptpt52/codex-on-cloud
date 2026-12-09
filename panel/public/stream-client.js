@@ -1,7 +1,7 @@
-import { desktopTransport, canTryDirect } from './rtc.js';
+import { desktopTransport, canTryDirect } from '/rtc-transport.js';
 import { controlDecoder, sendControl } from '/control.js';
-import { routePolicy, STABLE_ROUTE, directRetry, createPathQuality, pathPreferred, HEARTBEAT_CONGESTION_GRACE, heartbeatProgress } from './transport-policy.js';
-import { rtcRouteKind } from './rtc-stats.js';
+import { routePolicy, STABLE_ROUTE, directRetry, createPathQuality, pathPreferred, HEARTBEAT_CONGESTION_GRACE, heartbeatProgress } from '/transport-policy.js';
+import { rtcRouteKind } from '/rtc-stats.js';
 import { TERMINAL_IDS } from '/terminal-slots.js';
 import { createRoundTrip, createHeartbeatPolicy } from '/health.js';
 import { nodeURL } from '/node-scope.js';

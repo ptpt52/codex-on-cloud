@@ -13,12 +13,13 @@ import { acquireDeploymentLease } from './deployment-lease.mjs';
 import { readGatewayConnection } from '../native/gateway-config.mjs';
 import { createForwardDownloads } from '../panel/forward-downloads.mjs';
 import { normalizeEntryBasePath } from '../panel/entry-path.mjs';
+import { recoverDependencyUpdate, updateDependencies } from './deploy-dependencies.mjs';
 
 // Keep the version guard reachable even when older Node lacks util.parseEnv.
 const { parseArgs, parseEnv } = util;
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-const packages = ['xvfb', 'x11vnc', 'xfwm4', 'xfdesktop4', 'xfce4-panel', 'xfce4-settings', 'xterm', 'tmux', 'xclip', 'xdotool', 'thunar', 'xauth', 'x11-utils', 'dbus', 'fontconfig', 'fonts-noto-cjk', 'python3'];
+const packages = ['xvfb', 'x11vnc', 'xfwm4', 'xfdesktop4', 'xfce4-panel', 'xfce4-settings', 'xterm', 'tmux', 'xclip', 'xdotool', 'thunar', 'xauth', 'x11-utils', 'dbus', 'fontconfig', 'fonts-noto-cjk', 'python3', 'util-linux'];
 export const help = `用法：npm run deploy -- [选项]
 需要普通 Linux 用户、systemd 用户服务和 Node.js 22+；桌面模式另需 Codex CLI，纯终端模式可不安装。
 默认自动执行 npm ci、初始化、依赖检查、安装并启动用户服务。
@@ -27,6 +28,7 @@ WSL 镜像网络自动配置 hostAddressLoopback 并备份；重启 WSL 需自�
   --check                  只检查，不安装、不修改配置或服务
   --mode desktop|terminal  新部署选择桌面或纯网页终端；默认 desktop，已有模式保持
   --install-deps           使用 sudo apt-get 按模式安装系统依赖（Ubuntu/Debian）；Node/Go 需单独准备
+  --update-deps            在暂存目录安装新锁定依赖，成功后更新后台，保留任务宿主
   --enable-linger          使用 sudo loginctl 启用无人登录时的开机自启
   --skip-wsl-network       保留 Windows WSL 网络配置，不执行自动检查或修改
   --origin URL             新部署的访问根地址；已有 .env 保持不变
@@ -39,7 +41,7 @@ WSL 镜像网络自动配置 hostAddressLoopback 并备份；重启 WSL 需自�
 
 export function options(args) {
   const { values } = parseArgs({ args, options: {
-    check: { type:'boolean' }, 'install-deps': { type:'boolean' }, 'enable-linger': { type:'boolean' },
+    check: { type:'boolean' }, 'install-deps': { type:'boolean' }, 'update-deps': { type:'boolean' }, 'enable-linger': { type:'boolean' },
     'build-forward': { type:'boolean' }, 'skip-wsl-network': { type:'boolean' }, origin: { type:'string' }, domain: { type:'string' },
     zone: { type:'string' }, 'api-token-file': { type:'string' }, help: { type:'boolean' }, mode: { type:'string' },
   } });
@@ -176,13 +178,16 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
   if ((await call('systemctl', ['--user', 'is-active', '--quiet', oppositeHost], true)).status === 0) throw Error('另一部署模式仍在运行，不会覆盖服务或停止任务；请保留当前部署');
   const active = await Promise.all(selectedServices.map(service => call('systemctl', ['--user', 'is-active', '--quiet', service], true)));
   const running = active.some(item => item.status === 0);
-  if (running && (await call('npm', ['ls', '--depth=0', ...(mode === 'terminal' ? ['--omit=dev', '--omit=optional'] : [])], true)).status !== 0) throw new Error('已有服务运行，但项目依赖不完整或版本不符；本次停止安装，保留当前任务。请另行安排依赖维护');
+  const dependencyFlags = mode === 'terminal' ? ['--omit=dev', '--omit=optional'] : ['--omit=dev'];
+  await recoverDependencyUpdate(root);
+  if (running && !values['update-deps'] && (await call('npm', ['ls', '--depth=0', ...dependencyFlags], true)).status !== 0) throw new Error('已有服务运行，但项目依赖不完整或版本不符。本次保留当前任务。请使用 npm run deploy -- --update-deps 更新锁定依赖');
   if (values['install-deps']) {
     if ((await call('apt-get', ['--version'], true)).status !== 0) throw new Error('--install-deps 仅支持有 apt-get 的 Ubuntu/Debian');
     await step('更新系统软件包索引', 'sudo', ['apt-get', 'update']);
     await step('安装系统依赖', 'sudo', ['apt-get', 'install', '-y', '--no-install-recommends', '--no-upgrade', '--no-remove', ...(mode === 'terminal' ? ['tmux', 'python3', 'util-linux'] : packages), ...(values['build-forward'] ? ['git', 'ca-certificates'] : [])]);
   }
-  if (!running) await step('安装锁定的项目依赖', 'npm', ['ci', ...(mode === 'terminal' ? ['--omit=dev', '--omit=optional'] : [])]);
+  if (values['update-deps']) await updateDependencies(root, stage => step('暂存并核对锁定的项目依赖', 'npm', ['ci', '--prefix', stage, ...dependencyFlags]));
+  else if (!running) await step('安装锁定的项目依赖', 'npm', ['ci', ...dependencyFlags]);
   else log('保留运行中的服务和现有项目依赖。');
   const origin = values.origin || (values.domain ? 'https://' + values.domain.toLowerCase() : undefined);
   await step('初始化（保留已有密码与配置）', process.execPath, ['scripts/setup.mjs', ...(values.mode ? ['--mode', mode] : []), ...(origin ? ['--origin', origin] : [])]);

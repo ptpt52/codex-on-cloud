@@ -1,4 +1,4 @@
-import { desktopTransport, canTryDirect } from '/desktop/rtc.js';
+import { desktopTransport, canTryDirect } from '/rtc-transport.js';
 import { controlDecoder, sendControl } from '/control.js';
 export { canTryDirect };
 

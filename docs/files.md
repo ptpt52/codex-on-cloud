@@ -134,6 +134,8 @@ WebRTC 上传日志还包含 `windowChunks`（协商窗口）、`chunkAckMs` / `
 
 `GET /api/files` 声明 `uploadProtocol: 1` 并返回文件 `version`；panel 同时声明 `fileProgressProtocol: 1`。HTTPS 上传可携带随机 32 位十六进制 `X-Codex-Transfer-Id`，通过只读 `/api/file-progress/<id>` 查询节点已接收字节，仅原登录会话可读。
 
+HTTPS 下载可用 `status` 和 `code` 识别参数错误（`400 invalid_file_name`、`400 invalid_file_version`）以及版本变化（`412 file_version_changed`）。版本变化后刷新目录，再选择文件版本。
+
 支持删除的列表另声明 `deleteProtocol: 1`。管理员向 `/api/files/delete` 发送 POST JSON `{name, version}`，保留会话、Origin 和 CSRF 校验；已有服务直连通过固定 `file-delete` 控制动作复用相同 API。panel 调用私有文件服务的 DELETE，并携带精确 `If-Match` 版本；没有版本或额外字段返回 400，变化或缺失返回 412，文件上传繁忙返回 409。成功回复必须包含 `ok: true` 和原文件名；请求已发出后不切换通道重试。
 
 两种上传通道使用相同模式：

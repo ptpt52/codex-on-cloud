@@ -34,7 +34,7 @@ for (const phase of ['signaling', 'ice', 'channel']) {
         };
         window.rtcFailures = [];
         window.rtcEnd = null;
-        const { desktopTransport } = await import('/desktop/rtc.js');
+        const { desktopTransport } = await import('/rtc-transport.js');
         window.diagnosticTransport = await desktopTransport(viewer, () => {}, { probe: true, failed: reason => window.rtcFailures.push(reason),
           trace: (type, detail) => { if (type === 'path-lost') window.rtcEnd = detail; } });
         window.diagnosticStart = window.diagnosticTransport.start().catch(() => {});

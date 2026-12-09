@@ -8,6 +8,7 @@ import (
 const directPeerBytes = 512 * 1024
 const directReservedBytes = 128 * 1024
 const directSmallRecord = 256
+const directWaiters = 32
 const directWindowLegacy = 4
 const directWindowMax = 16
 
@@ -74,7 +75,7 @@ func (b *flowBudget) acquire(size int, done <-chan struct{}, deadline time.Time)
 		return failure("rtc_health_timeout")
 	}
 	b.mu.Lock()
-	if b.closed || size < 0 || size > b.limit || len(b.waiting) >= 32 {
+	if b.closed || size < 0 || size > b.limit || len(b.waiting) >= directWaiters {
 		b.mu.Unlock()
 		return failure("buffer_limit")
 	}

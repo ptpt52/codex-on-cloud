@@ -29,7 +29,9 @@ class TerminalFlowTests(unittest.TestCase):
             # Real private PTY + tmux, with one forced short write and a
             # subsequent target revocation. No production session or input.
             wrapper = '''import importlib.util, os, sys
-spec = importlib.util.spec_from_file_location('terminal', sys.argv.pop(1))
+helper = sys.argv.pop(1)
+sys.path.insert(0, os.path.dirname(helper))
+spec = importlib.util.spec_from_file_location('terminal', helper)
 terminal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(terminal)
 clients, write = terminal.client_list, os.write

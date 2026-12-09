@@ -2,6 +2,9 @@ import { openTools, openInput, closePanels } from './ui.mjs';
 import { test, expect } from './mock-workspace.mjs';
 import { fixture } from '../fixture.mjs';
 
+// Wire-level RFB assertions in this spec cover the legacy byte stream.
+test.use({ legacyTransport: true });
+
 function observeInput(page) {
   const stats = { connections: 0, pointers: 0, keys: 0, resizes: 0, lastPointer: null };
   page.on('websocket', socket => {

@@ -45,14 +45,14 @@ frps
 ## 固定依赖
 
 - Node.js `24.22.2`
-- Caddy `2.6.2`，Ubuntu 24.04 固定包 `2.6.2-6ubuntu0.24.04.3`
+- Caddy `2.6.2`
 - frp `0.72.0`
-- coturn `4.6.1-1build4`
-- Certbot `2.9.0-1`
+- coturn `4.6.1`
+- Certbot `2.9.0`
 - Ubuntu 24.04 LTS 和 systemd
 - 不使用 Docker
 
-安装脚本会校验 Node 和 frp 的固定下载摘要，并检查 Caddy 固定版本，并拒绝覆盖校验不一致的已有二进制。
+安装脚本会校验 Node 和 frp 的固定下载摘要以及 Caddy 的版本。Caddy、coturn 和 Certbot 使用 Ubuntu 软件源中与上述上游版本匹配的候选包，允许发行版发布安全修订。
 
 如果服务器无法访问 GitHub Release，可先在本机准备同版本 `frps`，通过 `--frps-file` 导入；导入文件仍会校验固定 SHA-256。Caddy 默认从 Ubuntu 仓库安装固定版本，也可用 `--caddy-file` 导入同版本二进制。
 
@@ -166,6 +166,8 @@ sudo ./scripts/selfhost-server.sh status
 
 重复执行同一 `install` 命令会以固定依赖更新中心应用，并保留上一版应用目录。
 
+如果更新修改了固定二进制版本，在准备好更新中心服务后，给原 `install` 命令追加 `--update-binaries`。更新失败时恢复已有配置、应用、服务和旧可执行文件。该备份覆盖中心内的 Node、frps 和 Caddy，Ubuntu 系统包仍由 APT 管理。
+
 旧配置未设置 `SELFHOST_INTERNAL_PORT` 时，更新应用仍保留原共享监听，避免已有 Caddy/frps 地址失配。完整重跑原 `install` 命令会配套生成 `SELFHOST_INTERNAL_PORT=36181`、Caddy 路由授权地址和 frps 插件地址，并验收内部监听；不单独修改其中一个文件。已有授权、凭据和节点路径沿用原状态。路由授权的 Caddy 连接上限与超时也通过完整 `install` 更新；只替换中心应用不会更新代理配置，不能据此认定回调容量隔离已生效。
 
 需要回滚时：
@@ -178,7 +180,7 @@ sudo ./scripts/selfhost-server.sh rollback
 
 已启用独立内部监听时，若上一版应用不支持此配置，`rollback` 会在切换和重启前拒绝。确需回到旧版时，在单独的旧版源码检出目录运行原完整 `install` 命令，使应用、`server.env`、Caddyfile 与 frps.toml 配套恢复；保留当前源码和配置供故障恢复，不仅交换应用目录。
 
-安装更新由独立锁串行执行。证书切换期间保留已有 HTTPS，签发失败时恢复原配置、应用目录和原服务状态。更新备份仅位于服务器私有的 `/opt/codex-selfhost/update-backup`，最多 32 个配置文件、合计 8 MiB，恢复清单最多 32 KiB；不会备份节点工作区。成功或恢复完成后自动删除备份。若恢复未完成，备份保留并阻止再次安装，排除故障后执行：
+安装更新由独立锁串行执行。证书切换期间保留已有 HTTPS，签发失败时恢复原配置、应用目录和原服务状态。更新备份位于服务器私有的 `/opt/codex-selfhost/update-backup`，最多 32 个配置文件、合计 8 MiB，另有最多 3 个可执行文件、每个最多 256 MiB，恢复清单最多 32 KiB。成功或恢复完成后自动删除备份。若恢复未完成，备份保留并阻止再次安装，排除故障后执行：
 
 ```bash
 sudo ./scripts/selfhost-server.sh recover

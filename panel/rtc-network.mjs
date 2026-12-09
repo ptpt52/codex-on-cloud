@@ -46,7 +46,11 @@ function defaultRoutes() {
   finally { if (file !== undefined) closeSync(file); }
 }
 
-export function rtcAddress(explicit, interfaces = networkInterfaces(), routes = defaultRoutes()) {
+export function rtcInterfaces(read = networkInterfaces) {
+  try { return read(); } catch { return undefined; }
+}
+
+export function rtcAddress(explicit, interfaces = rtcInterfaces() ?? {}, routes = defaultRoutes()) {
   const entries = Object.entries(interfaces), addresses = entries.flatMap(([, rows]) => rows.map(row => row.address));
   if (explicit) {
     if (!(privateIPv4(explicit) || globalIPv4(explicit) || sharedIPv4(explicit)) || !addresses.includes(explicit)) throw new Error('WEBRTC_LAN_ADDRESS 必须是本机已分配的私有、公网或运营商共享 IPv4 地址');
@@ -60,7 +64,7 @@ export function rtcAddress(explicit, interfaces = networkInterfaces(), routes = 
   return entries.map(([, rows]) => usable(rows)).find(Boolean) || entries.flatMap(([, rows]) => rows).find(row => !row.internal && sharedIPv4(row.address))?.address || '127.0.0.1';
 }
 
-export function rtcIPv6Address(explicit, ipv4, interfaces = networkInterfaces()) {
+export function rtcIPv6Address(explicit, ipv4, interfaces = rtcInterfaces() ?? {}) {
   const entries = Object.entries(interfaces);
   const preferred = entries.find(([, rows]) => rows.some(row => row.address === ipv4));
   const ordered = preferred ? [preferred, ...entries.filter(entry => entry !== preferred)] : entries;
@@ -99,7 +103,7 @@ function alternateIPv4(primary, offer, interfaces, routes) {
 
 // Keep the primary default-route bind for discovery and add at most one
 // second IPv4 host endpoint. Assigned hints and explicit binds pin the family.
-export function rtcBindAddresses(config, hints = [], { offer, interfaces = networkInterfaces(), routes } = {}) {
+export function rtcBindAddresses(config, hints = [], { offer, interfaces = rtcInterfaces() ?? {}, routes } = {}) {
   const requested = (Array.isArray(hints) ? hints : [hints]).slice(0, 4).map(hintIP).filter(Boolean);
   const local = new Set(Object.values(interfaces).flatMap(rows => rows.map(row => hintIP(row.address)).filter(Boolean)));
   const requestedIPv4 = requested.find(ip => !ip.includes(':') && local.has(ip));
