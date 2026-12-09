@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.mjs';
 
+test.use({ serviceWorkers: 'block' });
+
 // Isolate the stalled phase from native candidate gathering. The page runs
 // the actual deadline, cancellation and diagnostics code.
 for (const phase of ['signaling', 'ice', 'channel']) {
@@ -54,7 +56,7 @@ for (const phase of ['signaling', 'ice', 'channel']) {
   });
 }
 
-test('terminal fallback displays the UDP timeout phase in connection status and keeps one authenticated WSS without replay', async ({ page }) => {
+test('terminal fallback displays the UDP timeout phase in connection status and keeps one authenticated WSS without replay', async ({ page, context }) => {
   const app = await fixture({ webrtc: true }), writes = { login: 0, claim: 0, rtc: 0, ws: 0, input: 0 };
   page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/terminal/connect') writes.ws++; });
   page.on('request', request => {
@@ -71,15 +73,20 @@ test('terminal fallback displays the UDP timeout phase in connection status and 
       if (location.pathname !== '/terminal/index.html') return;
       const Native = RTCPeerConnection;
       window.RTCPeerConnection = class extends Native {
-        async setRemoteDescription() {}
+        async setRemoteDescription() { document.documentElement.dataset.rtcDiagnosticPhase = 'answer-applied'; }
         get iceGatheringState() { return 'complete'; }
         get iceConnectionState() { return 'checking'; }
       };
     });
-    await page.route('**/api/terminal/rtc', route => route.fulfill({ json: { type: 'answer', sdp: 'injected stalled ICE' } }));
+    await context.route('**/api/terminal/rtc', route => route.fulfill({ json: { type: 'answer', sdp: 'injected stalled ICE' } }));
     await page.clock.install(); await page.goto(app.config.origin);
     await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
-    await page.clock.runFor(1600); await expect.poll(() => writes.rtc).toBe(1); await page.clock.runFor(12000);
+    await page.clock.runFor(1600);
+    const terminal = page.frameLocator('#desktop-frame');
+    // WebKit can still be delivering the intercepted response after the
+    // request event. Start the simulated ICE timeout once the answer arrives.
+    await expect(terminal.locator('html')).toHaveAttribute('data-rtc-diagnostic-phase', 'answer-applied');
+    await page.clock.runFor(12000);
     await expect(page.locator('#connection-status')).toContainText('终端在线'); await page.locator('#connection-button').click();
     await expect(page.locator('#diag-transport')).toHaveText('HTTPS / WebSocket 文字终端');
     await expect(page.locator('#diag-direct-status')).toHaveText('WebRTC 路径探测超时；请检查网络权限、UDP 通道及中继配置');
