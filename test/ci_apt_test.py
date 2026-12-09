@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/prepare-apt.py"
+INSTALL_BROWSER = SCRIPT.with_name("install-playwright.sh")
 SPEC = importlib.util.spec_from_file_location("ci_apt", SCRIPT)
 CI_APT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CI_APT)
@@ -90,6 +91,40 @@ class CiAptTests(unittest.TestCase):
             self.assertFalse(CI_APT.archive_available(CI_APT.ARCHIVES[1]))
         with patch.object(CI_APT.subprocess, "run", side_effect=subprocess.TimeoutExpired("curl", 50)):
             self.assertFalse(CI_APT.archive_available(CI_APT.ARCHIVES[1]))
+
+    def test_switching_after_an_install_failure_excludes_attempted_archives(self):
+        (self.root / "sources.list").write_text("deb https://archive.ubuntu.com/ubuntu noble main\n")
+        CI_APT.prepare_apt(self.root)
+        self.assertEqual(CI_APT.next_archives(self.root), CI_APT.ARCHIVES[1:])
+        CI_APT.prepare_apt(self.root, CI_APT.ARCHIVES[-1])
+        self.assertEqual(CI_APT.next_archives(self.root), ())
+
+    def test_playwright_rotates_after_failed_system_dependencies_then_downloads_the_engine(self):
+        tools = self.root / "bin"
+        tools.mkdir()
+        log = self.root / "calls"
+        npx = tools / "npx"
+        npx.write_text(
+            '#!/bin/sh\n'
+            'printf "npx %s\\n" "$*" >> "$CI_TEST_LOG"\n'
+            'if [ "$3" = install-deps ] && [ ! -f "$CI_TEST_LOG.switched" ]; then exit 1; fi\n'
+        )
+        sudo = tools / "sudo"
+        sudo.write_text('#!/bin/sh\nprintf "sudo %s\\n" "$*" >> "$CI_TEST_LOG"\ntouch "$CI_TEST_LOG.switched"\n')
+        npx.chmod(0o700)
+        sudo.chmod(0o700)
+        result = subprocess.run(
+            ["bash", str(INSTALL_BROWSER), "chromium"],
+            env={**os.environ, "GITHUB_ACTIONS": "true", "PATH": str(tools) + ":" + os.environ["PATH"], "CI_TEST_LOG": str(log)},
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(log.read_text().splitlines(), [
+            "npx --no-install playwright install-deps chromium",
+            "sudo --preserve-env=GITHUB_ACTIONS python3 .github/scripts/prepare-apt.py --next-archive",
+            "npx --no-install playwright install-deps chromium",
+            "npx --no-install playwright install chromium",
+        ])
 
     def test_effective_apt_sources_and_indexes_remain_pinned_if_runner_sources_change(self):
         source = self.root / "sources.list"

@@ -138,7 +138,8 @@ jobs:
           mapfile -t packages <<< "$pins"
           sudo apt-get install -y --no-install-recommends --no-remove "${packages[@]}" iproute2 nftables
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium and system dependencies
+        run: bash .github/scripts/install-playwright.sh chromium
       - run: npm run test:selfhost:edge
       - run: npm run test:turn
       - name: Actual isolated Linux NAT with Chrome and Go helpers
@@ -210,7 +211,10 @@ jobs:
       - name: Prepare reliable Ubuntu package sources
         timeout-minutes: 3
         run: sudo --preserve-env=GITHUB_ACTIONS python3 .github/scripts/prepare-apt.py
-      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Install the browser and system dependencies
+        env:
+          PLAYWRIGHT_ENGINE: ${{ matrix.engine }}
+        run: bash .github/scripts/install-playwright.sh "$PLAYWRIGHT_ENGINE"
         timeout-minutes: 20
       - name: Install CJK fonts for actual mixed-script terminal metrics
         run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
@@ -250,7 +254,8 @@ jobs:
       - name: Prepare reliable Ubuntu package sources
         timeout-minutes: 3
         run: sudo --preserve-env=GITHUB_ACTIONS python3 .github/scripts/prepare-apt.py
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium and system dependencies
+        run: bash .github/scripts/install-playwright.sh chromium
       - name: Install CJK fonts for actual mixed-script terminal metrics
         run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Full Chromium regression
@@ -290,7 +295,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb x11vnc xfwm4 xfdesktop4 xfce4-panel xfce4-settings xterm tmux xclip xdotool thunar xauth x11-utils x11-xserver-utils dbus-x11 fonts-noto-cjk fonts-dejavu-core imagemagick python3-pil
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium and system dependencies
+        run: bash .github/scripts/install-playwright.sh chromium
       - name: Select the pinned Playwright browser
         run: node --input-type=module -e 'import {chromium} from "@playwright/test"; console.log("CHROME_PATH=" + chromium.executablePath())' >> "$GITHUB_ENV"
       - run: npm run test:lifecycle

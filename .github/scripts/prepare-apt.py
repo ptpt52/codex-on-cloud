@@ -1,5 +1,6 @@
 """Use direct Ubuntu archives on disposable GitHub-hosted runners only."""
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -49,12 +50,20 @@ def archive_available(archive):
         return False
 
 
-def choose_archive(probe=archive_available):
-    for archive in ARCHIVES:
+def choose_archive(probe=archive_available, archives=ARCHIVES):
+    for archive in archives:
         if probe(archive):
             return archive
         print("Archive unreachable or Ubuntu signature verification failed: " + archive, flush=True)
     raise RuntimeError("No reachable Ubuntu archive with a valid Ubuntu signature")
+
+
+def next_archives(apt_root):
+    source = (apt_root / "codex-ci.sources").read_text()
+    matches = re.findall(r"^URIs: (\S+)$", source, re.MULTILINE)
+    if len(matches) != 1 or matches[0] not in ARCHIVES:
+        raise RuntimeError("Cannot identify the current CI Ubuntu archive")
+    return ARCHIVES[ARCHIVES.index(matches[0]) + 1:]
 
 
 def prepare_apt(apt_root, archive=ARCHIVES[0], lists_root=None):
@@ -112,12 +121,17 @@ def verify_effective_sources(archive):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--next-archive", action="store_true")
+    options = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("This script only configures disposable GitHub Actions runners")
     release = Path("/etc/os-release").read_text().splitlines()
     if "ID=ubuntu" not in release or 'VERSION_ID="24.04"' not in release:
         raise SystemExit("Expected the pinned Ubuntu 24.04 runner")
-    archive = choose_archive()
-    prepare_apt(Path("/etc/apt"), archive, Path("/var/lib/apt/codex-ci-lists"))
+    apt_root = Path("/etc/apt")
+    archives = next_archives(apt_root) if options.next_archive else ARCHIVES
+    archive = choose_archive(archives=archives)
+    prepare_apt(apt_root, archive, Path("/var/lib/apt/codex-ci-lists"))
     verify_effective_sources(archive)
     print("Prepared verified Ubuntu HTTPS archive and bounded apt retries: " + archive)

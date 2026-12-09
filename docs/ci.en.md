@@ -18,6 +18,8 @@ The [checks workflow](../.github/workflows/check.yml) runs on pushes to master, 
 
 The workflow and lockfiles specify versions and time limits. Actions retains artifacts from failures, including screenshots and traces from temporary test instances. Tests use dedicated accounts and tokens.
 
+If browser system dependencies fail to install, CI moves to the next mirror with a verified Ubuntu signature and refreshes the package indexes before trying again. There are at most three mirrors. CI downloads the pinned browser after the system dependencies are ready.
+
 Chromium desktop, phone and tablet, Firefox desktop, and all three WebKit configurations each run in two shards with one worker per shard. Up to five browser jobs run at once. Documentation-only pull requests skip this matrix and the separate Chromium regression. Pushes after merges and manual runs still run both.
 
 ## Run checks locally
