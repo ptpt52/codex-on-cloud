@@ -37,11 +37,11 @@ function reply(res, status, value, headers = {}) {
   res.end(JSON.stringify(value));
 }
 
-async function assets(helpFile, login) {
+async function assets(helpFile, login, publicDirectory) {
   const result = new Map(); let total = 0;
   const help = helpFile ? await readHelpPage(helpFile, { optional: true }) : null;
   for (const [route, [name, type]] of ASSETS) {
-    const handle = await open(join(PUBLIC, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const handle = await open(join(publicDirectory, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     let bytes;
     try {
       const stat = await handle.stat();
@@ -62,7 +62,7 @@ export async function createSelfhostCenter({
   origin, host = '127.0.0.1', port = 36180, internalPort, dataDir, stateFile = join(dataDir, 'state.json'),
   username = 'admin', password, publicHost = new URL(origin).hostname, frpServerPort = 7000, frpTlsServerName = publicHost,
   frpToken, turnSecret, turnRealm = publicHost, turnTtlMs = TURN_TTL_MS, closeTunnel = async () => {}, sessionMs = 7 * 24 * 60 * 60 * 1000,
-  frpsAdmin, turnRelay, helpFile,
+  frpsAdmin, turnRelay, helpFile, publicDirectory = PUBLIC,
 } = {}) {
   const parsed = new URL(origin);
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) throw Error('中心 PUBLIC_ORIGIN 必须是 HTTP(S) 根地址');
@@ -71,7 +71,7 @@ export async function createSelfhostCenter({
   if (!frpToken || typeof frpToken !== 'string' || frpToken.length < 16 || frpToken.length > 512 || /[\r\n\0]/.test(frpToken)) throw Error('frp 接入密钥长度无效');
   const authConfig = { dataDir, username, password, sessionMs, secureCookies: parsed.protocol === 'https:', nodeId: 'center_admin', entryBasePath: '/admin/', sessionRevision: 'codex-selfhost-admin-v2' };
   const login = createLoginIdentity(username, 'center');
-  const web = await assets(helpFile, login), auth = await createAuth(authConfig);
+  const web = await assets(helpFile, login, publicDirectory), auth = await createAuth(authConfig);
   const registry = await new SelfhostRegistry({ file: stateFile, host: publicHost, onClose: closeTunnel }).open();
   const proxyOnline = frpsAdmin ? frpsProxyProbe(frpsAdmin) : undefined;
   const failures = new Map(), joinRequests = new Map(), turnRequests = new Map(), publicRequests = new Map();

@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createSelfhostCenter } from '../selfhost/center.mjs';
+import { createSelfhostCenter } from './selfhost-fixture.mjs';
 import { listenCenter } from '../selfhost/listeners.mjs';
 import { caddyConfig } from '../selfhost/server-config.mjs';
 import { ROUTE_AUTH_LIMITS } from '../selfhost/protocol.mjs';

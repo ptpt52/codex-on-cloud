@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import { verifyOptions, loadVerificationConfig, verifyDeployment, verificationRequest, formatVerification, VERIFY_LIMITS } from '../scripts/verify-deployment.mjs';
 import { fixture } from './fixture.mjs';
 import { FORWARD_FILES } from '../native/forward-artifacts.mjs';
-import { createSelfhostCenter } from '../selfhost/center.mjs';
+import { createSelfhostCenter } from './selfhost-fixture.mjs';
 
 const backendRevision = 'd'.repeat(64);
 const runtimeVersions = names => ({ protocol: 1, components: Object.fromEntries(names.map(component => [component, { protocol: 1, component, revision: backendRevision, startedAt: 1, pid: 1 }])) });

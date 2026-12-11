@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createSelfhostCenter } from '../selfhost/center.mjs';
+import { createSelfhostCenter } from './selfhost-fixture.mjs';
 import { centerListenerConfig, listenCenter, checkCenterRollbackListeners } from '../selfhost/listeners.mjs';
 
 test('center listener configuration retains legacy environments and rejects invalid or duplicate ports', () => {

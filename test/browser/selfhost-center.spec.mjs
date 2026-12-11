@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSelfhostCenter } from '../../selfhost/center.mjs';
+import { createSelfhostCenter } from '../selfhost-fixture.mjs';
 
 async function freePort() {
   return new Promise((resolve, reject) => {

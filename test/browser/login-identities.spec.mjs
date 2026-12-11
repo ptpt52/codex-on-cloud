@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fixture } from '../fixture.mjs';
-import { createSelfhostCenter } from '../../selfhost/center.mjs';
+import { createSelfhostCenter } from '../selfhost-fixture.mjs';
 
 test.use({ serviceWorkers: 'block' });
 

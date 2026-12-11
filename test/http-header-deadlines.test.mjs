@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixture } from './fixture.mjs';
-import { createSelfhostCenter } from '../selfhost/center.mjs';
+import { createSelfhostCenter } from './selfhost-fixture.mjs';
 import { listenCenter } from '../selfhost/listeners.mjs';
 
 // Real timers and real TCP/Unix sockets: changing headersTimeout alone passes
