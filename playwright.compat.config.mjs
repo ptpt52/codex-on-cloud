@@ -60,6 +60,7 @@ export default defineConfig({
     'terminal-history-drawer.spec.mjs',
     'terminal-history-regressions.spec.mjs',
     'terminal-manager-ux.spec.mjs',
+    'terminal-paste.spec.mjs',
     'terminal-program-paging.spec.mjs',
     'terminal-selection.spec.mjs',
     'terminal-tab-overflow.spec.mjs',

@@ -73,11 +73,16 @@ function inputNotice(text) {
   noticeTimer = setTimeout(() => { status.hidden = true; }, 5000);
 }
 function nativeInputAllowed() {
-  return ready && !blocked && !busy && !standby && !switching && !streamPaused && !pending && !history?.reviewing && !document.hidden && navigator.onLine;
+  return ready && !blocked && !busy && !standby && !switching && !streamPaused && (!pending || pending.native) && !history?.reviewing && !document.hidden && navigator.onLine;
 }
 function finish(value, error) {
   if (!pending) return;
   const request = pending; pending = null;
+  if (request.native) {
+    clearTimeout(request.timer);
+    if (error) { term?.blur(); inputNotice(error.message || '粘贴结果未知，请核对终端。'); }
+    return;
+  }
   parent.postMessage({ type: 'codex-control-result', frame, id: request.parentId, ok: !error, value,
     error: error ? { message: error.message || '终端操作结果未知', outcome: error.outcome || 'unknown' } : undefined }, location.origin);
 }
@@ -179,16 +184,40 @@ function raw(data) {
   if (wheel ? !history?.acceptsNativeWheel() : !mouseReporting && (sgr || /^\x1b\[(?:M[\s\S]{3}|\d+;\d+;\d+M)$/.test(data))) return;
   // Keep query replies alive during standby, handoffs and review, without edits.
   if ((standby || streamPaused || history?.reviewing) && !/^\x1b(?:\[[?>=]?\d*(?:;\d*)*[cRn]|\]\d+;[^\x00-\x1f]{0,256}(?:\x07|\x1b\\)|P[^\x00-\x1f]{0,256}\x1b\\)$/.test(data)) return;
+  if (sendInput(data) && (data === '\x1b[5~' || data === '\x1b[6~')) history?.programPaged();
+}
+// Preflight the entire edit before sending even its first backspace. Keep
+// every raw record below the bridge's 8 KiB limit and on a code point boundary.
+const encoder = new TextEncoder(), inputBuffer = new Uint8Array(4096);
+function sendInput(data) {
+  if (data.length > 32768 || data.length * 3 > 32768 && encoder.encode(data).length > 32768) { term.blur(); inputNotice('一次输入不能超过 32 KiB，请分段发送。'); return false; }
   lastInteraction = performance.now();
-  if (data.length > 32768 || new TextEncoder().encode(data).length > 32768) { message('一次输入不能超过 32 KiB，请分段发送。'); return; }
-  let chunk = '', bytes = 0;
-  for (const char of data) {
-    const length = new TextEncoder().encode(char).length;
-    if (bytes + length > 4096) { if (!send({ type: 'input', data: chunk })) return retire(socket, 0); chunk = ''; bytes = 0; }
-    chunk += char; bytes += length;
+  while (data) {
+    // UTF-8 uses at most three bytes per UTF-16 code unit.
+    const read = data.length * 3 <= inputBuffer.length ? data.length : encoder.encodeInto(data, inputBuffer).read;
+    if (!send({ type: 'input', data: data.slice(0, read) })) { retire(socket, 0); return false; }
+    data = data.slice(read);
   }
-  if (chunk && !send({ type: 'input', data: chunk })) return retire(socket, 0);
-  if (data === '\x1b[5~' || data === '\x1b[6~') history?.programPaged();
+  return true;
+}
+function nativeEdit({ text, paste, erase = 0 }) {
+  const normalized = text.replace(/\r?\n/g, '\r');
+  const backspaces = '\x7f'.repeat(erase);
+  if (!text || !paste && !normalized.includes('\r')) return sendInput(backspaces + normalized);
+  const bracketed = term.modes.bracketedPasteMode;
+  // Corrections can include the suffix of an earlier multiline paste.
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(normalized)) throw Error('粘贴内容包含控制字符，请检查后重试。');
+  const protectedText = terminalPaste(normalized, bracketed);
+  if (erase) return sendInput(backspaces + protectedText);
+  // Send an ordinary paste as one acknowledged action. Its 32 KiB payload
+  // budget excludes the delimiters added by the bridge.
+  if (pending) throw Error('上一项粘贴尚未确认，本次粘贴未发送。');
+  const id = send({ type: 'control', action: 'paste', text: normalized, bracketed });
+  if (!id) throw Error('终端繁忙，本次粘贴未发送。');
+  lastInteraction = performance.now();
+  const current = socket;
+  pending = { id, native: true, timer: setTimeout(() => retire(current, 0), 10000) };
+  return true;
 }
 function createTerminalSelection(current) {
   let drag, pending, timer, disposed = false;
@@ -291,16 +320,7 @@ function createTerminal() {
     allowed: nativeInputAllowed,
     hasSelection: () => term.hasSelection(), clearSelection: () => term.clearSelection(), notice: inputNotice,
     blurred: () => { composing = false; reportComposition(); },
-    apply: ({ erase, text, paste }) => {
-      const normalized = text.replace(/\r?\n/g, '\r');
-      // A later dictation correction can resend the suffix of a multiline paste.
-      const payload = text && (paste || /\r/.test(normalized)) ? terminalPaste(normalized, term.modes.bracketedPasteMode) : normalized;
-      const data = '\x7f'.repeat(erase) + payload;
-      if (new TextEncoder().encode(data).length > 32768) { fieldReset(); message('一次输入不能超过 32 KiB，请使用输入助手。'); return false; }
-      lastInteraction = performance.now();
-      if (!send({ type: 'input', data })) { retire(socket, 0); return false; }
-      return true;
-    } });
+    apply: nativeEdit });
   // xterm normally converts clipboard line breaks into Enter before onData.
   // Apple textarea pastes are consumed earlier by the retained input handler.
   term.element.addEventListener('paste', event => {
@@ -308,11 +328,10 @@ function createTerminal() {
     if (!nativeInputAllowed()) return;
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return;
-    try { raw(terminalPaste(text.replace(/\r?\n/g, '\r'), term.modes.bracketedPasteMode)); }
+    try { nativeEdit({ text, paste: true }); }
     catch (error) { inputNotice(error.message); }
     term.textarea.value = '';
   }, true);
-  function fieldReset() { term.textarea.value = ''; term.blur(); }
   // Reserve all server cells occupied by a combined emoji. Otherwise the DOM
   // may ligate separately measured cells and pull following text to the left.
   term.registerCharacterJoiner(terminalGraphemeRanges);
