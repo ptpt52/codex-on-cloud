@@ -180,15 +180,25 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
   const running = active.some(item => item.status === 0);
   const dependencyFlags = mode === 'terminal' ? ['--omit=dev', '--omit=optional'] : ['--omit=dev'];
   await recoverDependencyUpdate(root);
-  if (running && !values['update-deps'] && (await call('npm', ['ls', '--depth=0', ...dependencyFlags], true)).status !== 0) throw new Error('已有服务运行，但项目依赖不完整或版本不符。本次保留当前任务。请使用 npm run deploy -- --update-deps 更新锁定依赖');
+  const verifyDependencies = async () => {
+    // A top-level listing can succeed with a missing transitive module. Load the
+    // same graph as the panel in a fresh process, without starting a listener.
+    const tree = await call('npm', ['ls', '--all', ...dependencyFlags], true);
+    if (tree.status !== 0) throw Error('项目依赖不完整或版本不符。本次保留当前任务。请使用 npm run deploy -- --update-deps 更新锁定依赖');
+    const panel = await call(process.execPath, ['--input-type=module', '--eval', "await import('./panel/server.mjs')"], true);
+    if (panel.status !== 0) throw Error('面板模块加载失败，未启动或重启服务。请检查源码和依赖，必要时运行 npm run deploy -- --update-deps');
+  };
+  if (running && !values['update-deps']) await verifyDependencies();
   if (values['install-deps']) {
     if ((await call('apt-get', ['--version'], true)).status !== 0) throw new Error('--install-deps 仅支持有 apt-get 的 Ubuntu/Debian');
     await step('更新系统软件包索引', 'sudo', ['apt-get', 'update']);
     await step('安装系统依赖', 'sudo', ['apt-get', 'install', '-y', '--no-install-recommends', '--no-upgrade', '--no-remove', ...(mode === 'terminal' ? ['tmux', 'python3', 'util-linux'] : packages), ...(values['build-forward'] ? ['git', 'ca-certificates'] : [])]);
   }
-  if (values['update-deps']) await updateDependencies(root, stage => step('暂存并核对锁定的项目依赖', 'npm', ['ci', '--prefix', stage, ...dependencyFlags]));
-  else if (!running) await step('安装锁定的项目依赖', 'npm', ['ci', ...dependencyFlags]);
-  else log('保留运行中的服务和现有项目依赖。');
+  if (values['update-deps']) await updateDependencies(root, stage => step('暂存并核对锁定的项目依赖', 'npm', ['ci', '--prefix', stage, ...dependencyFlags]), verifyDependencies);
+  else if (!running) {
+    await step('安装锁定的项目依赖', 'npm', ['ci', ...dependencyFlags]);
+    await verifyDependencies();
+  } else log('保留运行中的服务和现有项目依赖。');
   const origin = values.origin || (values.domain ? 'https://' + values.domain.toLowerCase() : undefined);
   await step('初始化（保留已有密码与配置）', process.execPath, ['scripts/setup.mjs', ...(values.mode ? ['--mode', mode] : []), ...(origin ? ['--origin', origin] : [])]);
   await native('install');

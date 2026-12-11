@@ -23,7 +23,7 @@ async function harness(t, { active = [], installed = true, failure = '', bus = '
       if(args[0]==='scripts/provision-cloudflare.mjs')events.push(args.at(-1));
       if(args.includes('is-system-running'))return{status:bus?'degraded'===bus.trim()?1:0:1,stdout:bus};
       if(args.includes('is-active'))return{status:active.includes(args.at(-1))||calls.some(c=>c.args.includes('start'))?0:3};
-      if(command==='npm'&&args[0]==='ls')return{status:installed?0:1};
+      if(command==='npm'&&args[0]==='ls')return{status:installed || calls.some(c => c.args[0] === 'ci') ? 0 : 1};
       if(args.includes(failure))return{status:1};
       if(command==='npm'&&args[0]==='ci'&&args.includes('--prefix')){
         const staged = join(args[args.indexOf('--prefix')+1],'node_modules');
@@ -269,6 +269,47 @@ test('active services with broken dependencies stop before sudo, npm ci or chang
   const h=await harness(t,{active:['codex-cloud-panel.service'],installed:false});
   await assert.rejects(deploy({'install-deps':true},h.context),/保留当前任务/);
   assert.ok(h.calls.every(c=>c.capture));await assert.rejects(readFile(join(h.root,'.env')),{code:'ENOENT'});
+});
+
+test('a missing indirect runtime dependency blocks redeploy before any service changes', async t => {
+  const h = await harness(t, { active: ['codex-cloud-panel.service'] });
+  await writeFile(join(h.root, 'package.json'), JSON.stringify({ name: 'workbench', version: '1.0.0', dependencies: { direct: '1.0.0' } }));
+  await mkdir(join(h.root, 'node_modules/direct'), { recursive: true });
+  await writeFile(join(h.root, 'node_modules/direct/package.json'), JSON.stringify({ name: 'direct', version: '1.0.0', dependencies: { missing: '1.0.0' } }));
+  const list = args => promisify(execFile)('npm', args, { cwd: h.root, env: { ...process.env, npm_config_offline: 'true' } });
+  await list(['ls', '--depth=0', '--omit=dev']);
+  const run = h.context.run;
+  h.context.run = async (command, args, flags) => {
+    const result = await run(command, args, flags);
+    if (command !== 'npm' || args[0] !== 'ls') return result;
+    try { await list(args); return { status: 0 }; }
+    catch (error) { assert.match(error.stdout, /missing/); return { status: error.code }; }
+  };
+  await assert.rejects(deploy({}, h.context), /保留当前任务/);
+  assert.ok(h.calls.every(c => c.capture));
+});
+
+test('an active deployment checks transitive production modules and loads the panel before mutations', async t => {
+  for (const mode of ['terminal', 'desktop']) {
+    const h = await harness(t, { active: ['codex-cloud-panel.service'], failure: '--eval' });
+    await assert.rejects(deploy({ mode, 'install-deps': true }, h.context), /面板模块加载失败/);
+    assert.deepEqual(h.calls.find(c => c.command === 'npm').args,
+      ['ls', '--all', '--omit=dev', ...(mode === 'terminal' ? ['--omit=optional'] : [])]);
+    assert.ok(h.calls.every(c => c.capture));
+    assert.equal(h.calls.at(-1).command, process.execPath);
+    assert.match(h.calls.at(-1).args.at(-1), /panel\/server\.mjs/);
+  }
+});
+
+test('a new dependency tree that cannot load the panel is rolled back before service changes', async t => {
+  const h = await harness(t, { active: ['codex-cloud-panel.service'], failure: '--eval' });
+  for (const name of ['package.json', 'package-lock.json']) await writeFile(join(h.root, name), '{}');
+  await mkdir(join(h.root, 'node_modules'));
+  await writeFile(join(h.root, 'node_modules/revision'), 'old');
+  await assert.rejects(deploy({ 'update-deps': true }, h.context), /面板模块加载失败/);
+  assert.equal(await readFile(join(h.root, 'node_modules/revision'), 'utf8'), 'old');
+  await assert.rejects(stat(join(h.root, '.node-modules-update')), { code: 'ENOENT' });
+  assert.ok(h.calls.every(c => c.capture || c.args[0] === 'ci'));
 });
 
 test('system packages and linger require their explicit flags, and failed steps do not continue',async t=>{

@@ -21,7 +21,7 @@ export async function recoverDependencyUpdate(root) {
   await rm(stage, { force: true, recursive: true });
 }
 
-export async function updateDependencies(root, install) {
+export async function updateDependencies(root, install, verify) {
   const { stage, live, previous, next } = paths(root);
   const hadDependencies = await isDirectory(live);
   await mkdir(stage, { mode: 0o700 });
@@ -31,5 +31,9 @@ export async function updateDependencies(root, install) {
     if (!await isDirectory(next)) throw Error('锁定依赖未在暂存目录中完整安装');
     if (hadDependencies) await rename(live, previous);
     await rename(next, live);
+    // Resolve imports at the actual service path. Move a failed candidate back
+    // into staging so recovery restores the previous tree before returning.
+    try { await verify(); }
+    catch (error) { await rename(live, next); throw error; }
   } finally { await recoverDependencyUpdate(root); }
 }
