@@ -9,7 +9,9 @@ import { fixture } from './fixture.mjs';
 async function sourceTree(t) {
   const root = await mkdtemp(join(tmpdir(), 'codex-backend-version-')); t.after(() => rm(root, { recursive: true, force: true }));
   for (const path of ['panel/public', 'native', 'selfhost', 'gateway', 'desktop', 'scripts']) await mkdir(join(root, path), { recursive: true });
-  for (const path of ['package.json', 'package-lock.json', 'panel/main.mjs', 'native/manager.mjs', 'native/desktop-worker.mjs', 'selfhost/main.mjs', 'desktop/agent.py', 'desktop/web-terminal.py', 'desktop/terminal_history.py', 'desktop/terminal_widths.py', 'panel/public/file-upload.js']) await writeFile(join(root, path), 'initial');
+  await writeFile(join(root, 'package.json'), '{}');
+  await writeFile(join(root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
+  for (const path of ['panel/main.mjs', 'native/manager.mjs', 'native/desktop-worker.mjs', 'selfhost/main.mjs', 'desktop/agent.py', 'desktop/web-terminal.py', 'desktop/terminal_history.py', 'desktop/terminal_widths.py', 'panel/public/file-upload.js']) await writeFile(join(root, path), 'initial');
   await writeFile(join(root, 'panel/main.mjs'), "import './public/file-upload.js';");
   return root;
 }
@@ -26,6 +28,38 @@ test('backend revisions track backend/shared sources separately from UI, state a
   const changed = await readBackendRevisions(root);
   assert.notEqual(changed.manager, helper.manager); assert.equal(changed.actions, helper.actions);
 });
+test('backend digests ignore dev-only tools but track runtime pins, shared packages and integrity', async t => {
+  const root = await sourceTree(t);
+  const manifest = { dependencies: { runtime: '1.0.0' }, devDependencies: { lint: '1.0.0' } };
+  const packages = {
+    '': manifest,
+    'node_modules/runtime': { version: '1.0.0', dependencies: { shared: '1.0.0' } },
+    'node_modules/shared': { version: '1.0.0', integrity: 'before' },
+    'node_modules/lint': { version: '1.0.0', dev: true, dependencies: { shared: '1.0.0' } },
+    'node_modules/optional': { version: '1.0.0', devOptional: true },
+  };
+  const writeLock = () => writeFile(join(root, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages }));
+  const writeManifest = () => writeFile(join(root, 'package.json'), JSON.stringify(manifest));
+  await writeManifest(); await writeLock();
+  const initial = await readBackendRevisions(root);
+  manifest.devDependencies.lint = '2.0.0';
+  packages['node_modules/lint'].version = '2.0.0';
+  packages['node_modules/new-tool'] = { dev: true, version: '1.0.0' };
+  await writeManifest(); await writeLock();
+  assert.deepEqual(await readBackendRevisions(root), initial);
+  manifest.dependencies.runtime = '2.0.0';
+  await writeManifest();
+  const pinned = await readBackendRevisions(root);
+  for (const component of ['panel', 'manager', 'actions', 'center']) assert.notEqual(pinned[component], initial[component]);
+  assert.equal(pinned.files, initial.files);
+  manifest.dependencies.runtime = '1.0.0'; await writeManifest();
+  packages['node_modules/shared'].integrity = 'after'; await writeLock();
+  assert.notEqual((await readBackendRevisions(root)).panel, initial.panel);
+  packages['node_modules/shared'].integrity = 'before';
+  packages['node_modules/optional'].version = '2.0.0'; await writeLock();
+  assert.notEqual((await readBackendRevisions(root)).panel, initial.panel);
+});
+
 test('editing the spawned terminal helper changes the panel deployment revision', async t => {
   const root = await sourceTree(t), before = await readBackendRevisions(root);
   await writeFile(join(root, 'desktop/terminal_widths.py'), 'updated terminal width helper');

@@ -43,6 +43,24 @@ async function bytes(root, path) {
     return buffer.subarray(0, size);
   } finally { await file.close(); }
 }
+// npm lockfile v3 marks packages used exclusively by development tools.
+// Keep optional and shared dependencies, including their integrity metadata.
+function runtimeMetadata(manifestBytes, lockBytes) {
+  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const lock = JSON.parse(lockBytes.toString('utf8'));
+  delete manifest.devDependencies;
+  if (lock.lockfileVersion === 3 && lock.packages?.['']) {
+    delete lock.packages[''].devDependencies;
+    for (const [path, entry] of Object.entries(lock.packages)) {
+      if (path && entry.dev === true) delete lock.packages[path];
+    }
+  }
+  return new Map([
+    ['package.json', Buffer.from(JSON.stringify(manifest))],
+    ['package-lock.json', Buffer.from(JSON.stringify(lock))],
+  ]);
+}
+
 const ENTRIES = Object.freeze({ panel: 'panel/main.mjs', manager: 'native/manager.mjs', actions: 'native/desktop-worker.mjs', center: 'selfhost/main.mjs' });
 const PANEL_TERMINAL_HELPERS = ['desktop/web-terminal.py', 'desktop/terminal_history.py', 'desktop/terminal_widths.py'];
 export async function readBackendRevisions(root = ROOT, components = [...Object.keys(ENTRIES), 'files']) {
@@ -61,10 +79,12 @@ export async function readBackendRevisions(root = ROOT, components = [...Object.
     if (total > BACKEND_VERSION_LIMITS.total) throw Error('后台源码总量超过限制');
     sources.set(path, content);
   }
+  // Keep the original byte buffers for the concurrent-update check below.
+  const metadata = runtimeMetadata(sources.get('package.json'), sources.get('package-lock.json'));
   const graph = await imports(sources, components.filter(name => name !== 'files').map(name => ENTRIES[name])), revisions = {};
   for (const component of components.filter(name => name !== 'files')) {
     const entry = ENTRIES[component];
-    const selected = new Set(['package.json', 'package-lock.json']);
+    const selected = new Set(metadata.keys());
     function visit(path) {
       if (selected.has(path)) return;
       if (!Object.hasOwn(graph, path)) throw Error('后台依赖不在版本核算范围');
@@ -75,8 +95,8 @@ export async function readBackendRevisions(root = ROOT, components = [...Object.
     // The panel spawns a persistent PTY helper per attachment. It is a runtime
     // dependency even though it does not appear in the JavaScript import graph.
     if (component === 'panel') for (const path of PANEL_TERMINAL_HELPERS) selected.add(path);
-    const hash = createHash('sha256').update('codex-backend-v1:' + component + '\0');
-    for (const path of [...selected].sort()) { const content = sources.get(path); hash.update(path + '\0' + content.length + '\0').update(content); }
+    const hash = createHash('sha256').update('codex-backend-v2:' + component + '\0');
+    for (const path of [...selected].sort()) { const content = metadata.get(path) ?? sources.get(path); hash.update(path + '\0' + content.length + '\0').update(content); }
     revisions[component] = hash.digest('hex');
   }
   for (const [path, content] of sources) if (!(await bytes(root, path)).equals(content)) throw Error('后台源码正在更新，请完成更新后重启服务');
