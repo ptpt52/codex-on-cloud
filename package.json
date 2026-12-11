@@ -68,7 +68,7 @@
     "@xterm/xterm": "6.0.0",
     "multicast-dns": "7.2.5",
     "werift": "0.26.0",
-    "ws": "8.22.1"
+    "ws": "8.23.2"
   },
   "devDependencies": {
     "@novnc/novnc": "1.7.0",
