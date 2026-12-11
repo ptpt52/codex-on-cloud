@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HISTORY_BYTES, LEGACY_HISTORY_BYTES, HISTORY_CHUNK } from './public/terminal-history-limits.js';
+import { terminalPaste } from './public/terminal-input.js';
 import { validTerminalWidths } from './public/terminal-unicode.js';
 
+export { terminalPaste };
 const helper = fileURLToPath(new URL('../desktop/web-terminal.py', import.meta.url));
 const widthCache = new Map(); // At most eight node tables, each below 16 KiB.
 const validCodexRun = value => value === null || (typeof value === 'string' && /^[1-9]\d{0,9}:[1-9]\d{0,19}$/.test(value));
@@ -14,12 +16,6 @@ export const TERMINAL_KEYS = Object.freeze({ Enter: '\r', Tab: '\t', Escape: '\x
   'Alt+Backspace': '\x1b\x7f', 'Alt+D': '\x1bd', 'Alt+B': '\x1bb', 'Alt+F': '\x1bf', 'Escape Escape': '\x1b\x1b',
   ...Object.fromEntries('ACDEGJKLORUVWYZ'.split('').map(key => [`Ctrl+${key}`, String.fromCharCode(key.charCodeAt(0) - 64)])),
 });
-export function terminalPaste(text, bracketed) {
-  if (typeof text !== 'string' || !text || text.includes('\0') || Buffer.byteLength(text) > 32768) throw new Error('粘贴文字需在 32 KiB 内');
-  if (!bracketed && /[\r\n]/.test(text)) throw new Error('当前程序未启用多行粘贴保护，请分行粘贴并手动提交');
-  const clean = text.replace(/\x1b\[20[01]~/g, '');
-  return bracketed ? `\x1b[200~${clean}\x1b[201~` : clean;
-}
 export function attachTerminal(ws, { socketPath, terminalId, terminalToken, env, valid, verify, readClipboard, launch, onReady = () => {} }) {
   const child = launch ? launch() : spawn('python3', [helper, socketPath, terminalId, terminalToken, '--geometry', '--output-flow', '--foreground'], { env: { ...(env || process.env), CODEX_TERMINAL_WIDTHS: widthCache.get(socketPath) || '' }, stdio: ['pipe', 'pipe', 'ignore'] });
   let ended = false, ready = false, pending = '', outstanding = 0, sequence = 0, lastClientId = 0, busy = false;

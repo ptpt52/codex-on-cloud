@@ -12,6 +12,7 @@ import { createStreamClient } from '/desktop/stream-client.js';
 import { createPanelBridge } from '/control.js';
 import { rtcHints } from '/rtc-hints.js';
 import { createRTCRecheck } from '/rtc-recheck.js';
+import { terminalPaste } from '/terminal-input.js';
 import { appleTouchInput, attachRetainedTerminal } from '/retained-input.js';
 import { TERMINAL_WHEEL_MODES } from '/browser-preferences.js';
 
@@ -65,7 +66,15 @@ async function refreshNetwork() {
   try { const details = await current.stats(); if (socket === current && ready && !stopped) { networkDetails = details; reportNetwork(); } }
   catch {} finally { statsPending = false; }
 }
-function message(text) { status.textContent = text; status.hidden = false; }
+let noticeTimer;
+function message(text) { clearTimeout(noticeTimer); status.textContent = text; status.hidden = false; }
+function inputNotice(text) {
+  message(text);
+  noticeTimer = setTimeout(() => { status.hidden = true; }, 5000);
+}
+function nativeInputAllowed() {
+  return ready && !blocked && !busy && !standby && !switching && !streamPaused && !pending && !history?.reviewing && !document.hidden && navigator.onLine;
+}
 function finish(value, error) {
   if (!pending) return;
   const request = pending; pending = null;
@@ -279,18 +288,30 @@ function createTerminal() {
   term.textarea.addEventListener('focus', reportInputFocus);
   term.textarea.addEventListener('blur', reportInputFocus);
   if (appleTouchInput()) retainedTerminal = attachRetainedTerminal({ field: term.textarea,
-    allowed: () => ready && !blocked && !busy && !standby && !switching && !streamPaused && !pending && !history?.reviewing && !document.hidden && navigator.onLine,
-    hasSelection: () => term.hasSelection(), clearSelection: () => term.clearSelection(), notice: message,
+    allowed: nativeInputAllowed,
+    hasSelection: () => term.hasSelection(), clearSelection: () => term.clearSelection(), notice: inputNotice,
     blurred: () => { composing = false; reportComposition(); },
     apply: ({ erase, text, paste }) => {
       const normalized = text.replace(/\r?\n/g, '\r');
-      // Keep typing/IME semantics; only a native paste gets paste markers.
-      const data = '\x7f'.repeat(erase) + (text && paste && term.modes.bracketedPasteMode ? '\x1b[200~' + normalized + '\x1b[201~' : normalized);
+      // A later dictation correction can resend the suffix of a multiline paste.
+      const payload = text && (paste || /\r/.test(normalized)) ? terminalPaste(normalized, term.modes.bracketedPasteMode) : normalized;
+      const data = '\x7f'.repeat(erase) + payload;
       if (new TextEncoder().encode(data).length > 32768) { fieldReset(); message('一次输入不能超过 32 KiB，请使用输入助手。'); return false; }
       lastInteraction = performance.now();
       if (!send({ type: 'input', data })) { retire(socket, 0); return false; }
       return true;
     } });
+  // xterm normally converts clipboard line breaks into Enter before onData.
+  // Apple textarea pastes are consumed earlier by the retained input handler.
+  term.element.addEventListener('paste', event => {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (!nativeInputAllowed()) return;
+    const text = event.clipboardData?.getData('text/plain');
+    if (!text) return;
+    try { raw(terminalPaste(text.replace(/\r?\n/g, '\r'), term.modes.bracketedPasteMode)); }
+    catch (error) { inputNotice(error.message); }
+    term.textarea.value = '';
+  }, true);
   function fieldReset() { term.textarea.value = ''; term.blur(); }
   // Reserve all server cells occupied by a combined emoji. Otherwise the DOM
   // may ligate separately measured cells and pull following text to the left.

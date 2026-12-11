@@ -52,6 +52,7 @@ export const ASSETS = new Map([
   ['/view-lifecycle.js', ['view-lifecycle.js', 'text/javascript; charset=utf-8']],
   ['/terminal-slots.js', ['terminal-slots.js', 'text/javascript; charset=utf-8']],
   ['/terminal-history-limits.js', ['terminal-history-limits.js', 'text/javascript; charset=utf-8']],
+  ['/terminal-input.js', ['terminal-input.js', 'text/javascript; charset=utf-8']],
   ['/terminal-unicode.js', ['terminal-unicode.js', 'text/javascript; charset=utf-8']],
   ['/terminal-tabs.js', ['terminal-tabs.js', 'text/javascript; charset=utf-8']],
   ['/workspace.css', ['workspace.css', 'text/css; charset=utf-8']],
