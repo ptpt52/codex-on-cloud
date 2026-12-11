@@ -46,7 +46,7 @@ let streamProtocolEnabled = false, modeStandbyEnabled = false;
 let draftStorage;
 try { draftStorage = sessionStorage; } catch {}
 const terminalState = createTerminalState(draftStorage, nodeIdentity());
-let draftIdentity = { id: '', token: '' }, draftNotice = '', desktopFocusFailureKey = '';
+let draftIdentity = null, draftNotice = '', desktopFocusFailureKey = '';
 let draftLeavePending, draftUnloadApproved = false, draftUnloadListening = false, draftCopyBusy = false;
 let inputBusy = false;
 let inputComposing = false;
@@ -137,7 +137,6 @@ const shortcutMenu = createShortcutMenu({ button: $('shortcuts-button'), menu: $
   canSend: () => !confirmation && canInput() && !inputBusy && !inputCollapsed(),
   send: key => sendShortcut(key), changed: () => { sendDisplayPreferences(); scheduleViewport(); } });
 const wakeSupported = window.isSecureContext && typeof navigator.wakeLock?.request === 'function';
-$('mobile-input').value = terminalState.read(draftIdentity);
 $('mobile-input').addEventListener('input', () => { rememberDraft(); renderTerminalSelection(); });
 $('mobile-input').addEventListener('compositionstart', () => { inputComposing = true; renderInputControls(); sendDisplayPreferences(); });
 $('mobile-input').addEventListener('compositionend', () => { inputComposing = false; renderInputControls(); sendDisplayPreferences(); });
@@ -171,7 +170,12 @@ const terminalTabs = createTerminalTabs({ bar: $('terminal-session-bar'), tabs: 
 const workspaceLayout = createWorkspaceLayout({ workspace: $('workspace-view'), sidebar: $('workspace-sidebar'),
   preference: () => displayPreferences.workspaceLayout, changed: () => { renderTerminalSelection(); terminalTabs.layout(); historyToolsPortal.layout(); } });
 function rememberDraft() {
-  const saved = terminalState.save(draftIdentity, $('mobile-input').value);
+  // An empty, unbound editor on the lock screen is not a request to clear
+  // the window draft. A bound editor can still deliberately save an empty value.
+  if (!draftIdentity) return true;
+  const text = $('mobile-input').value;
+  if (!draftNotice && !terminalState.persistenceFailed && text === terminalState.read(draftIdentity)) return true;
+  const saved = terminalState.save(draftIdentity, text);
   draftNotice = saved ? '' : '草稿空间已满，请先复制当前文字或在终端管理中清理旧终端草稿。';
   return saved;
 }
@@ -1289,7 +1293,10 @@ async function showWorkspace(user) {
   renderDisplayControls();
   accessExpired = false; panelState = 'online'; desktopReady = null;
   if (permissions.canClaim && !permissions.requiresUnlock) initializeTerminalSelection();
-  else { selectedTerminal = ''; selectedTerminalToken = ''; terminalCatalog = []; terminalSlots = []; $('mobile-input').value = ''; }
+  else {
+    selectedTerminal = ''; selectedTerminalToken = ''; terminalCatalog = []; terminalSlots = [];
+    draftIdentity = null; $('mobile-input').value = '';
+  }
   $('user-label').textContent = user.username + (permissions.role === 'temporary' ? ' · 临时访问' : '') + (nodeIdentity() ? ' · 节点 ' + nodeIdentity().slice(0, 8) : '');
   $('user-label').title = $('user-label').textContent;
   $('password').value = '';

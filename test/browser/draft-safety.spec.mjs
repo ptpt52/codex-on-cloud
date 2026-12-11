@@ -96,3 +96,37 @@ test('desktop Chrome reload uses the native beforeunload prompt and keeps the dr
     await expect(page.locator('#workspace-view')).toBeVisible(); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('refresh during unlock keeps the existing window draft', async ({ page }) => {
+  const app = await fixture({ rfb: true, rfbSize: { width: 640, height: 480 } });
+  try {
+    const pin = 'test-only-for-draft';
+    await app.login();
+    await app.claim();
+    const result = await app.request('/api/security/screen-lock', { method: 'POST', body: { enabled: true, password: pin } });
+    expect(result.status).toBe(200);
+    await page.goto(app.config.origin);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    const unlock = async () => {
+      await page.locator('#unlock-password').fill(pin);
+      await page.locator('#unlock-submit').click();
+      await expect(page.locator('#connection-status')).toContainText('桌面在线');
+      await openInput(page);
+    };
+    await unlock();
+    await page.locator('#mobile-input').fill('draft for review');
+    for (let n = 0; n < 2; n++) {
+      await page.reload();
+      await expect(page.locator('#unlock-dialog')).toBeVisible();
+    }
+    await unlock();
+    const editor = page.locator('#mobile-input');
+    await expect(editor).toHaveValue('draft for review');
+    await editor.fill('');
+    await page.reload();
+    await unlock();
+    await expect(editor).toHaveValue('');
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
