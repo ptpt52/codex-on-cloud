@@ -79,14 +79,32 @@ test('each helper controls guest key visibility; administrator regenerates and g
 
 test('an uncertain visibility save is not replayed and retains the last verified setting until a fresh read', async ({ page }) => {
   const app = await fixture({ rfb: true, rfbSize: { width: 640, height: 480 } });
+  const hold = Promise.withResolvers();
   try {
-    await login(page, app); await open(page); let writes = 0;
+    await login(page, app); await open(page);
+    const visibility = page.locator('#forward-agent-temporary-key-visible');
+    let writes = 0, verifying = false;
+    await page.route('**/api/forward/agents', async route => {
+      if (writes) { verifying = true; await hold.promise; }
+      await route.continue();
+    });
     await page.route('**/api/forward/agents/visibility', async route => { writes++; await route.fetch(); await route.fulfill({ status: 200, contentType: 'application/json', body: '{"visible":' }); });
-    await page.locator('#forward-agent-temporary-key-visible').check();
+    // check() requires an immediate checked state. The malformed reply can
+    // already have restored the old setting by the time the click returns.
+    await expect(visibility).not.toBeChecked();
+    await visibility.click();
     await expect(page.locator('#forward-agent-status')).toContainText('未确认');
-    await expect(page.locator('#forward-agent-temporary-key-visible')).toBeChecked();
-    await page.locator('#forward-close').click(); await open(page); await expect(page.locator('#forward-agent-temporary-key-visible')).toBeChecked(); expect(writes).toBe(1);
-  } finally { await app.close(); }
+    await expect.poll(() => verifying).toBe(true);
+    await expect(visibility).not.toBeChecked();
+    hold.resolve();
+    await expect(visibility).toBeChecked();
+    await page.locator('#forward-close').click(); await open(page);
+    await expect(visibility).toBeChecked(); expect(writes).toBe(1);
+  } finally {
+    hold.resolve();
+    try { await page.unrouteAll({ behavior: 'wait' }); await page.close(); }
+    finally { await app.close(); }
+  }
 });
 
 test('guest tabs put only the overflowing shared helpers in the dropdown', async ({ page }) => {
