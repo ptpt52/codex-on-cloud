@@ -17,6 +17,7 @@ async function setup(page, count, mode = 'terminal', desktopHook) {
 
 test('desktop top tabs and compact picker activate the same tasks without replacing the viewer', async ({ page }, info) => {
   const activated = [];
+  const activate = button => info.project.use.hasTouch ? button.tap() : button.click();
   const app = await setup(page, 8, 'desktop', (command, args) => { if (command === 'xdotool' && args[0] === 'windowactivate') activated.push(args.at(-1)); });
   try {
     const original = await app.controls.listTerminals(), source = await page.locator('#desktop-frame').getAttribute('src'), connections = app.vncConnections;
@@ -30,19 +31,20 @@ test('desktop top tabs and compact picker activate the same tasks without replac
       await picker(page).click(); await expect(page.locator('#terminal-switch-title')).toHaveText('更多终端');
       await expect.poll(() => page.locator('#terminal-tabs [data-terminal-choice], #terminal-switch-list [data-terminal-choice]').evaluateAll(buttons =>
         buttons.filter(button => button.getClientRects().length).map(button => button.dataset.terminalChoice))).toEqual(ids);
-      await list(page).locator('[data-terminal-choice=aux7]').click();
     } else {
       await page.setViewportSize({ width: 768, height: 900 });
-      await picker(page).click(); await expect(page.locator('#terminal-switch-title')).toHaveText('选择桌面终端');
+      await activate(picker(page)); await expect(page.locator('#terminal-switch-title')).toHaveText('选择桌面终端');
       await expectChoices(list(page), ids);
-      await list(page).locator('[data-terminal-choice=aux7]').click();
     }
+    await activate(list(page).locator('[data-terminal-choice=aux7]'));
     await expect(page.locator('#input-terminal')).toHaveValue('aux7');
+    await expect(page.locator('#terminal-switch-dialog')).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.clientWidth)).toBe(390);
     await expect(picker(page)).toContainText('辅助终端 7 的任务');
     await expect(page.locator('#terminal-session-actions')).toBeVisible();
-    await picker(page).click(); await expectChoices(list(page), ids);
-    await list(page).locator('[data-terminal-choice=main]').click(); await expect(page.locator('#input-terminal')).toHaveValue('main');
+    await activate(picker(page)); await expectChoices(list(page), ids);
+    await activate(list(page).locator('[data-terminal-choice=main]')); await expect(page.locator('#input-terminal')).toHaveValue('main');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: info.outputPath('desktop-terminal-picker.png') });
     if (!info.project.use.hasTouch && !info.project.use.isMobile) {
