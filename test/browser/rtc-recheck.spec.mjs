@@ -13,18 +13,22 @@ async function login(page, app) {
   await expect(page.locator('#diag-transport')).toContainText('WebRTC', { timeout: 15000 });
 }
 
-for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }, { mode: 'terminal', streamFailure: true }]) test(
-  `reconnect ${streamFailure ? 'preserves the path when the replacement stream channel fails' : `refreshes a live unified ${mode} candidate without restarting its upstream`}`, async ({ page }) => {
-  const app = await fixture({ mode, rfb: true, webrtc: true, seamless: true });
+for (const { mode, streamFailure, missingRoute, title } of [
+  { mode: 'terminal' },
+  { mode: 'desktop' },
+  { mode: 'terminal', streamFailure: true, title: 'preserves the path when the replacement stream channel fails' },
+  { mode: 'desktop', missingRoute: true, title: 'keeps the live desktop when the replacement route is unreported' },
+]) test(`reconnect ${title ?? `refreshes a live unified ${mode} candidate without restarting its upstream`}`, async ({ page }) => {
+  const app = await fixture({ mode, rfb: true, rfbSize: { width: 320, height: 240 }, webrtc: true, seamless: true });
   let offers = 0, release;
   const hold = new Promise(resolve => { release = resolve; });
   try {
-    await page.addInitScript(({ mode, streamFailure }) => {
+    await page.addInitScript(({ mode, streamFailure, missingRoute }) => {
       if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
       if (location.pathname !== `/${mode}/index.html`) return;
       window.refreshPeers = [];
       // Keep the relay viable and the replacement faster than the current
-      // direct path. Only the delivery time of real heartbeat replies changes.
+      // direct path by delaying the delivery of real heartbeat replies.
       const delayMessages = (target, delay, match = () => true) => {
         const listen = target.addEventListener.bind(target);
         target.addEventListener = (type, listener, options) => listen(type, type === 'message' ? function(event) {
@@ -42,6 +46,19 @@ for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }
       const Peer = window.RTCPeerConnection;
       window.RTCPeerConnection = class extends Peer {
         constructor(...args) { super(...args); window.refreshPeers.push(this); }
+        // A fresh connection can carry traffic before getStats reports the
+        // selected pair. Exercise both decisions with real signaling and data.
+        async getStats() {
+          if (missingRoute && this !== window.refreshPeers[0]) {
+            window.checkedMissingRoute = true;
+            return new Map();
+          }
+          return new Map([
+            ['pair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local', remoteCandidateId: 'remote' }],
+            ['local', { type: 'local-candidate', candidateType: 'host' }],
+            ['remote', { type: 'remote-candidate', candidateType: 'host' }],
+          ]);
+        }
         createDataChannel(label, options) {
           const channel = super.createDataChannel(label, options);
           if (label === 'codex-health' && this === window.refreshPeers[0]) delayMessages(channel, 300);
@@ -51,10 +68,11 @@ for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }
           return channel;
         }
       };
-    }, { mode, streamFailure });
+    }, { mode, streamFailure, missingRoute });
     await page.route(`**/api/${mode}/rtc`, async route => { if (++offers > 1) await hold; await route.continue(); });
     await login(page, app);
     const frame = page.frames().find(frame => frame.url().includes(`/${mode}/index.html`));
+    if (mode === 'desktop') await expect(frame.locator('#status')).toBeHidden();
     await frame.evaluate(() => {
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline'));
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online'));
@@ -64,8 +82,10 @@ for (const { mode, streamFailure } of [{ mode: 'terminal' }, { mode: 'desktop' }
     const upstream = () => mode === 'terminal' ? app.terminalConnections : app.vncConnections;
     expect(upstream()).toBe(1);
     release();
-    await expect.poll(() => frame.evaluate(() => window.refreshPeers.map(peer => peer.connectionState)), { timeout: 12000 }).toEqual(streamFailure ? ['connected', 'closed'] : ['closed', 'connected']);
+    const expectedPeers = streamFailure || missingRoute ? ['connected', 'closed'] : ['closed', 'connected'];
+    await expect.poll(() => frame.evaluate(() => window.refreshPeers.map(peer => peer.connectionState)), { timeout: 12000 }).toEqual(expectedPeers);
     if (streamFailure) expect(await frame.evaluate(() => window.failedReplacementStream)).toBe(true);
+    if (missingRoute) expect(await frame.evaluate(() => window.checkedMissingRoute)).toBe(true);
     await expect(page.locator('#diag-transport')).toContainText('WebRTC');
     expect(upstream()).toBe(1); expect(offers).toBe(2);
     expect(app.inputCalls).toEqual([]); expect(app.terminalInputs).toEqual([]); expect(app.managementStats.restarts).toBe(0);
