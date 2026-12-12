@@ -109,7 +109,14 @@ test('optional IP hints are sent on a new probe, preserve automatic discovery an
     await save(page, '', '');
     expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).entries.find(item => item.scope === 'path:/').hints, RTC_HINTS_KEY)).toEqual({ server: '', browser: '' });
     expect(app.terminalInputs).toEqual([]); expect(app.managementStats.restarts).toBe(0);
-  } finally { await app.close(); }
+  } finally {
+    try {
+      // Clearing the hints also starts a probe. Let any intercepted offer
+      // finish fetching its answer before shutting down the fixture.
+      await page.unrouteAll({ behavior: 'wait' });
+      await page.close();
+    } finally { await app.close(); }
+  }
 });
 
 test('IP hints validate locally, stay independent of display preferences, and still work when browser storage is denied', async ({ page }) => {
