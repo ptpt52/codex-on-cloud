@@ -53,16 +53,20 @@ for (const entryBasePath of ['/', '/node/download-test/']) test(`the isolated do
   } finally { await app.close(); }
 });
 
-for (const cancelFromBrowser of [false, true]) test(`a large direct download canceled from ${cancelFromBrowser ? 'the browser' : 'the workbench'} stops once and preserves the service peer`, async ({ page }) => {
+for (const cancelFromBrowser of [false, true]) test(`a large direct download canceled from ${cancelFromBrowser ? 'the browser' : 'the workbench'} stops once and preserves the service peer`, async ({ page, browserName }) => {
   test.setTimeout(60000);
-  const app = await fixture({ webrtc: true, mode: 'terminal' }); app.files.set('large-cancel.bin', Buffer.alloc(60 * 1024 * 1024, 53)); let bodies = 0;
-  await page.addInitScript(() => {
-    const listen = RTCDataChannel.prototype.addEventListener;
-    RTCDataChannel.prototype.addEventListener = function(type, callback, options) {
-      if (this.label === 'codex-files' && type === 'message') return listen.call(this, type, event => { if (typeof event.data !== 'string') setTimeout(() => callback.call(this, event), 40); else callback.call(this, event); }, options);
-      return listen.call(this, type, callback, options);
+  const prefix = 2 * 1024 * 1024;
+  let bodies = 0, stopped = 0, sendTail;
+  const app = await fixture({ webrtc: true, mode: 'terminal', fileDownloadHook(response, content) {
+    // Pause at a known boundary. WebKit can lose the cancellation when the
+    // native download is still accepting writes from the worker.
+    response.once('close', () => { stopped++; });
+    response.write(content.subarray(0, prefix));
+    sendTail = () => {
+      if (!response.destroyed) response.write(content.subarray(prefix, prefix + 512 * 1024));
     };
-  });
+  } });
+  app.files.set('large-cancel.bin', Buffer.alloc(100 * 1024 * 1024));
   try {
     await page.route('**/api/files/**', route => { bodies++; return route.abort(); });
     await page.goto(app.config.origin); await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
@@ -70,8 +74,16 @@ for (const cancelFromBrowser of [false, true]) test(`a large direct download can
     await expect(page.locator('#file-transport')).toContainText('大文件下载最多 1 GiB', { timeout: 15000 });
     const downloading = page.waitForEvent('download'); await page.getByRole('link', { name: '下载 large-cancel.bin', exact: true }).click();
     const download = await downloading;
-    await expect.poll(() => page.locator('#file-progress-meter').getAttribute('value')).not.toBe('0');
-    if (cancelFromBrowser) await download.cancel(); else await page.locator('#cancel-file-transfer').click();
+    // With a 100 MiB file, 2% means the sink has consumed the entire 2 MiB
+    // prefix. An indeterminate meter during setup has no value attribute.
+    await expect(page.locator('#file-progress-meter')).toHaveAttribute('value', '2');
+    expect(stopped).toBe(0);
+    if (cancelFromBrowser) {
+      await download.cancel();
+      // Firefox can propagate cancellation only on the next body write.
+      if (browserName === 'firefox') sendTail();
+    } else await page.locator('#cancel-file-transfer').click();
+    await expect.poll(() => stopped).toBe(1);
     await expect(page.locator('#upload-status')).toContainText('下载已中断');
     // The workbench stops the source bytes. Browser-owned partial downloads
     // may still need the separate cleanup described in the on-screen notice;
