@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { disconnectGrace, routePolicy, ROUTE_COOLDOWN, NETWORK_PROBE_INTERVAL, rtcFailureStatus, directRetry, createPathQuality, pathPreferred, createRTCNativeWaiter, RTC_NATIVE_LIMIT } from '../panel/public/transport-policy.js';
+import { disconnectGrace, routePolicy, ROUTE_COOLDOWN, NETWORK_PROBE_INTERVAL, rtcFailureStatus, directRetry, createPathQuality, createInteractionObserver, pathPreferred, createRTCNativeWaiter, RTC_NATIVE_LIMIT } from '../panel/public/transport-policy.js';
 
 test('aborted native waits release their caller while retaining bounded native slots until settlement', async () => {
   const native = createRTCNativeWaiter(), releases = [];
@@ -84,4 +84,22 @@ test('busy signaling retries promptly, network errors back off and invalid autho
     assert.equal(busy.stop, false); assert.equal(network.stop, false);
   }
   assert.ok(directRetry('busy', 0, () => 0).delay < directRetry('ice-timeout', 0, () => 0).delay);
+});
+
+test('interaction pressure uses fresh local RTT, rate-limits bursts and forgets a prior path baseline', () => {
+  let now = 0;
+  const votes = [], sensor = createInteractionObserver(() => votes.push(now), () => now);
+  sensor.sample(200, 0, true);
+  sensor.sample(500, 0); // Not enough history.
+  sensor.sample(210, 0, true);
+  sensor.sample(380, 0); // A high but stable RTT is not a queue.
+  assert.deepEqual(votes, []);
+  sensor.sample(405, 0);
+  for (let n = 0; n < 64; n++) sensor.sample(800, 0);
+  now = 350; sensor.sample(200, 16384);
+  now = 12000; sensor.sample(500, 0); sensor.sample(500, 0, true);
+  now += 3000; sensor.sample(500, 0, true);
+  assert.deepEqual(votes, [0, 350]);
+  now += 3000; sensor.sample(1001, 0, true);
+  assert.deepEqual(votes, [0, 350, 18000]);
 });

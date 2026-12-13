@@ -2010,6 +2010,10 @@ window.addEventListener('message', event => {
   if (!entry) return;
   if (offerBridge.message(entry, event.data)) return;
   if (entry === views.standby) { receiveStandby(event.data); return; }
+  if (event.data.type === 'codex-file-pressure') {
+    if (entry.state === 'connected' && !entry.paused && !document.hidden && navigator.onLine) serviceLink.files?.notePressure();
+    return;
+  }
   const wasReady = entry.panelReady;
   updateView(entry, event.data);
   if (['codex-connection-progress', 'codex-view-first-frame'].includes(event.data.type)) { renderConnectionTrace(); return; }

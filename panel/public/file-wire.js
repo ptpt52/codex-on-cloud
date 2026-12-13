@@ -125,14 +125,26 @@ export function createFileWire(channel, { control, chunk, failed, timedOut }, no
     },
   };
 }
-export async function sendFileChunks(source, wire, valid = () => true, progress) {
+export async function sendFileChunks(source, wire, valid = () => true, progress, pressure = () => 0) {
   const pending=[];
+  const limit = () => {
+    const window = wire.window || LEGACY_TRANSFER_WINDOW;
+    const level = pressure();
+    return level === 2 ? Math.max(2, window / 4) : level === 1 ? window / 2 : window;
+  };
   for await(const bytes of source) for(let offset=0;offset<bytes.length;offset+=FILE_CHUNK){
     if(!valid())throw Error('文件传输已取消');
-    if(pending.length===(wire.window || LEGACY_TRANSFER_WINDOW))await pending.shift();
     const part=bytes.subarray(offset,offset+FILE_CHUNK);
-    if(wire.waitWritable)await wire.waitWritable(part.length);
-    if(!valid())throw Error('文件传输已取消');
+    // A shrinking cap can leave several valid chunks in flight. Let them
+    // drain in order and re-evaluate after each ACK, including during recovery.
+    do {
+      while (pending.length >= limit()) {
+        await pending.shift();
+        if (!valid()) throw Error('文件传输已取消');
+      }
+      if(wire.waitWritable)await wire.waitWritable(part.length);
+      if(!valid())throw Error('文件传输已取消');
+    } while (pending.length >= limit());
     const result=wire.data(part);
     const sent=progress?result.then(()=>{if(valid())progress(part.length);}):result;void sent.catch(()=>{});pending.push(sent);
   }

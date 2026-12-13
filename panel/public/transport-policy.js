@@ -112,3 +112,26 @@ export function routePolicy(now = () => performance.now()) {
   return { remaining: () => Math.max(0, until - now()), changed: () => { until = now() + ROUTE_COOLDOWN; },
     networkWait: () => Math.max(0, nextNetworkProbe - now()), networkProbeStarted: () => { nextNetworkProbe = now() + NETWORK_PROBE_INTERVAL; } };
 }
+
+// Local to one path. Compare with recent heartbeat RTT, never application
+// output or a pending command. One burst of cumulative ACKs gets one vote.
+export function createInteractionObserver(notify, now = () => performance.now()) {
+  const samples = [];
+  let lastVote = -Infinity, lastHeartbeat = -Infinity;
+  return {
+    sample(ms, buffered, heartbeat = false) {
+      const time = now();
+      if (time < lastHeartbeat || time - lastHeartbeat > 10000) samples.length = 0;
+      if (!Number.isFinite(ms) || ms < 0 || ms > 600000) return;
+      if (heartbeat) {
+        if (samples.length === 8) samples.shift();
+        samples.push(ms); lastHeartbeat = time;
+      }
+      if (samples.length < 2 || time - lastVote < 350) return;
+      const baseline = Math.min(...samples);
+      if (!(Number.isFinite(buffered) && buffered >= 16384) && ms < baseline + Math.max(100, baseline)) return;
+      lastVote = time;
+      notify();
+    },
+  };
+}

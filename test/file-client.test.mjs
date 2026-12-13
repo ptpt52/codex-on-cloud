@@ -217,3 +217,48 @@ for(const size of [0,1])test(`an early completion cannot confirm a ${size}-byte 
  await assert.rejects(peer.client.upload(new File([new Uint8Array(size)],'result.bin')),error=>error.outcome==='unknown');
  assert.equal(peer.controls.some(value=>value.type==='end'),false);
 });
+
+test('RTC uploads yield on sustained interactive pressure, then fully recover without replay or inherited limits', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const channel = new Channel(), sent = [], controls = [];
+  channel.send = data => {
+    if (typeof data === 'string') controls.push(JSON.parse(data));
+    else sent.push(new DataView(data.buffer).getUint32(0));
+  };
+  const client = createFileClient(channel, () => {}, { window: 16 });
+  t.after(() => client.close());
+  const receive = value => channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  let ack = 0;
+  async function release(count) {
+    for (let i = 0; i < count; i++) receive({ type: 'ack', seq: ++ack });
+    await flush();
+  }
+  const file = new File([new Uint8Array(FILE_CHUNK * 64)], 'yield.bin');
+  for (const id of [1, 2]) {
+    const upload = client.upload(file);
+    receive({ type: 'ready', id, size: file.size, window: 16 });
+    await flush();
+    assert.equal(sent.length - ack, 16);
+    client.notePressure(); await release(1);
+    assert.equal(sent.length - ack, 16, 'one delay must not slow the link');
+    now += 500; client.notePressure(); await release(9);
+    assert.equal(sent.length - ack, 8);
+    now += 1200; client.notePressure(); await release(5);
+    assert.equal(sent.length - ack, 4);
+    if (id === 1) {
+      now += 4000; await release(1); assert.equal(sent.length - ack, 8);
+      now += 4000; await release(1); assert.equal(sent.length - ack, 16);
+    }
+    while (ack < id * 64) {
+      assert.ok(sent.length > ack, 'a reduced sender must keep making progress');
+      await release(sent.length - ack);
+    }
+    assert.equal(controls.at(-1).type, 'end');
+    receive({ type: 'done', id, name: file.name });
+    await upload;
+  }
+  assert.deepEqual(sent, Array.from({ length: 128 }, (_, i) => i + 1));
+  assert.deepEqual(controls.map(item => item.type), ['start', 'end', 'start', 'end']);
+});

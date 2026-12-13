@@ -1,6 +1,6 @@
 import { desktopTransport, canTryDirect } from '/rtc-transport.js';
 import { controlDecoder, sendControl } from '/control.js';
-import { routePolicy, STABLE_ROUTE, directRetry, createPathQuality, pathPreferred, HEARTBEAT_CONGESTION_GRACE, heartbeatProgress } from '/transport-policy.js';
+import { routePolicy, STABLE_ROUTE, directRetry, createPathQuality, createInteractionObserver, pathPreferred, HEARTBEAT_CONGESTION_GRACE, heartbeatProgress } from '/transport-policy.js';
 import { rtcRouteKind } from '/rtc-stats.js';
 import { TERMINAL_IDS } from '/terminal-slots.js';
 import { createRoundTrip, createHeartbeatPolicy } from '/health.js';
@@ -27,6 +27,7 @@ async function streamChannelOpen(channel, signal) {
 // parser stay attached. Only downstream bytes can be replayed, never inputs.
 export function createStreamClient({ viewer, csrf, terminal, standby = false, bootstrap, idle = () => true, waitReason = () => 'input-active', settled = idle, targetIdle = settled, canSwitchTarget = targetIdle, prepare = async () => true, paused = () => {}, changed = () => {}, measured = () => {}, issue = () => {}, trace = () => {} }) {
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const frame = new URLSearchParams(location.search).get('frame');
   const socket = new EventTarget(), peers = new Map(), routes = routePolicy(), inputSizes = new Map();
   let active, ended = false, opened = false, out = 0, epoch = 0, sent = 0, inputAck = 0, inputBytes = 0, isPaused = false, claiming = false, transitioning = false, prepareSequence = 0;
   let relayTimer, directTimer, directDue = 0, promotionTimer, recoveryTimer, directController, relayDelay = 250, probeDelay = 15000, terminalText = '';
@@ -237,6 +238,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
         clearTimeout(peer.deadline); peer.ping = 0; heartbeat(peer, peer.quality.warming ? 250 : 3000);
         if (peer.networkProbePending) { peer.networkProbePending = false; peer.networkProbe = true; directExpedited = false; if (active !== peer) void promote(peer); }
         if (peer === active) {
+          peer.interaction.sample(performance.now() - peer.sentAt, peer.buffered(), true);
           if (wasHeartbeatPaused && !transitioning && !targetPending && !claiming) { pause(false); if (peer.kind === 'direct') issue(''); }
           measured();
         } else if (!active && !claiming) void activate(peer);
@@ -303,9 +305,12 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
       if (value.type === 'input-ack' || value.type === 'input-rejected') {
         if (peer !== active || value.epoch !== epoch || !integer(value.id) || value.id > sent) return;
         if (value.id > inputAck) peer.progressAt = performance.now(); inputAck = Math.max(inputAck, value.id);
+        let oldest;
         for (const [n, record] of inputSizes) if (n <= inputAck) {
+          if (!terminal || record.userInput) oldest ??= record.at;
           peer.quality.acknowledge(performance.now() - record.at); inputBytes -= record.size; inputSizes.delete(n);
         }
+        if (oldest !== undefined) peer.interaction.sample(performance.now() - oldest, peer.buffered());
         if (value.type === 'input-rejected') emit('input-rejected', { id: value.id });
         return;
       }
@@ -417,6 +422,10 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
   }
   function peerFor(kind, send, close, buffered, deferred = false, writable = () => true) {
     const peer = { kind, startedAt: performance.now(), progressAt: -Infinity, send, close, buffered, writable, ready: false, gone: false, epoch: 0, nonce: 0, ping: 0, latency: createRoundTrip(), health: createHeartbeatPolicy(), quality: createPathQuality(), qualityWins: 0, qualityVote: 0 };
+    peer.interaction = createInteractionObserver(() => {
+      if (!document.hidden && navigator.onLine && !isPaused && !claiming && !targetPending)
+        parent.postMessage({ type: 'codex-file-pressure', frame }, location.origin);
+    });
     if (!deferred) peer.startTimer = setTimeout(() => lost(peer), 12000); peers.set(kind, peer); return peer;
   }
   function ensureRelay() {

@@ -1,7 +1,7 @@
 import { createFileWire, createFileBuffer, sendFileChunks, FILE_CHUNK, FILE_MAX, FILE_DOWNLOAD_MAX, FILE_DOWNLOAD_TIMEOUT, fileTimeoutCode } from './file-wire.js';
 import { uploadOptions, uploadResult, recoverableFileStatus, validFileVersion } from './file-upload.js';
 import { FORWARD_CLIENTS } from './forward-platform.js';
-import { validTransferWindow } from './transfer-window.js';
+import { createTransferPriority, validTransferWindow } from './transfer-window.js';
 // Amortize File/provider access over one maximum window, independently of
 // the negotiated send credits. Each transfer reads one block at a time,
 // at most 256 KiB; canceled native reads also count toward the shared limit.
@@ -65,7 +65,7 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
    if(entry.direction==='download'&&value.size!==entry.size){
     cancel(entry,Object.assign(Error('文件大小已变化，请刷新列表后重试'),{status:412,outcome:'rejected'}));return;
    }
-   entry.started=true;entry.progressAt=performance.now();
+   entry.started=true;entry.progressAt=performance.now();entry.priority=createTransferPriority();
    if(entry.direction==='download'){
     // No browser download is created until the peer has verified the
     // selected file. The wire retains at most one receive window meanwhile.
@@ -95,7 +95,11 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
      }
     }
     entry.progress?.(0,entry.size);
-    await sendFileChunks(source(),wire,()=>active===entry,bytes=>{if(active===entry){entry.received+=bytes;entry.progressAt=performance.now();entry.progress?.(entry.received,entry.size,{...wire.metrics,fileReadMs:Math.round(entry.readMs)});}});
+    await sendFileChunks(source(), wire, () => active === entry, bytes => {
+      if (active !== entry) return;
+      entry.received += bytes; entry.progressAt = performance.now();
+      entry.progress?.(entry.received, entry.size, { ...wire.metrics, fileReadMs: Math.round(entry.readMs) });
+    }, () => entry.priority.level);
     if(active===entry){entry.endSent=true;wire.send({type:'end',id:entry.id});}
    })().catch(err=>{if(active===entry){settle(err);wire.close();}});
    return;
@@ -130,7 +134,9 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
    try{wire.send({type:'start',id:entry.id,direction,name,size,...(window>4?{window}:{}),...(direction==='upload'?{upload:uploadOptions(upload)}:{}),...(helper?{helper}:{}),...(version?{version}:{})});}catch(err){settle(err);wire.close();}
   });
  }
- return{get maxDownload(){return maxDownload;},get versionedDownloads(){return versionedDownloads;},get ready(){return wire.ready&&!cancelingId;},get busy(){return !!active||!!cancelingId;},get progressing(){const age=active?.progressAt===undefined?Infinity:performance.now()-active.progressAt;return age>=0&&age<6000;},upload(file,options,signal,progress){return transfer('upload',file.name,file.size,file,options,signal,undefined,progress);},
+ return{
+  notePressure(){if(active?.started && active.direction==='upload' && !active.endSent)active.priority.pressure();},
+  get maxDownload(){return maxDownload;},get versionedDownloads(){return versionedDownloads;},get ready(){return wire.ready&&!cancelingId;},get busy(){return !!active||!!cancelingId;},get progressing(){const age=active?.progressAt===undefined?Infinity:performance.now()-active.progressAt;return age>=0&&age<6000;},upload(file,options,signal,progress){return transfer('upload',file.name,file.size,file,options,signal,undefined,progress);},
  download(name,size,signal,progress,version){return transfer('download',name,size,undefined,undefined,signal,undefined,progress,undefined,version);},
  downloadTo(name,size,sink,signal,progress,version){return transfer('download',name,size,undefined,undefined,signal,undefined,progress,sink,version);},downloadHelper(helper,size,signal,progress){
   if(!helper||!Object.hasOwn(FORWARD_CLIENTS,helper.arch)||!Number.isSafeInteger(size)||size<=0||size>32*1024*1024)return Promise.reject(Object.assign(Error('助手下载参数无效'),{outcome:'rejected'}));
