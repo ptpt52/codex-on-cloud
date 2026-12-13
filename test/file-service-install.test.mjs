@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 
-async function installer(t, { port = '36902', migration = false, flock = true } = {}) {
+async function installer(t, { port = '36902', migration = false, flock = true, customConfig = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'codex-files-install-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const bin = join(root, 'bin'), service = join(root, '.config/systemd/user');
+  const configHome = join(root, customConfig ? 'xdg' : '.config');
+  const bin = join(root, 'bin'), service = join(configHome, 'systemd/user');
   for (const path of [bin, service, join(root, 'secrets')]) await mkdir(path, { recursive: true });
   for (const path of ['native', 'scripts', 'panel', 'gateway']) await cp(resolve(path), join(root, path), { recursive: true, filter: name => !name.includes('__pycache__') });
   await writeFile(join(root, 'secrets/panel_password'), 'synthetic-test-password');
@@ -18,7 +19,9 @@ async function installer(t, { port = '36902', migration = false, flock = true } 
   const preserved = '# Managed migration for codex-on-cloud file helper\n[Service]\nExecStart=/preserved/migration\n';
   if (migration) await writeFile(join(service, 'codex-cloud-files.service'), preserved);
   const run = () => promisify(execFile)(process.execPath, [join(root, 'scripts/native.mjs'), 'install'], {
-    env: { ...process.env, HOME: root, PATH: bin, DEPLOY_MODE: 'terminal', AGENT_PORT: '36902', FILE_AGENT_PORT: port, RUNTIME_DIR: join(root, 'run'), WORKSPACE_DIR: join(root, 'workspaces'), TUNNEL_DNS_SERVERS: '' },
+    // Never let the installed units escape the fixture through the runner's XDG_CONFIG_HOME.
+    env: { HOME: root, PATH: bin, ...(customConfig ? { XDG_CONFIG_HOME: configHome } : {}),
+      DEPLOY_MODE: 'terminal', AGENT_PORT: '36902', FILE_AGENT_PORT: port, RUNTIME_DIR: join(root, 'run'), WORKSPACE_DIR: join(root, 'workspaces'), TUNNEL_DNS_SERVERS: '' },
     timeout: 10000, maxBuffer: 8192,
   });
   return { root, service, preserved, run };
@@ -31,13 +34,15 @@ test('installer refuses a legacy host port collision before creating any service
   assert.doesNotMatch(await readFile(join(h.root, 'calls'), 'utf8'), /stop|restart|enable/);
 });
 
-test('installer supports a separate port and preserves an existing migration service without enabling it', async t => {
-  const h = await installer(t, { port: '36904', migration: true });
+for (const customConfig of [false, true]) test(`installer preserves the migration service without enabling it under ${customConfig ? 'XDG_CONFIG_HOME' : 'HOME/.config'}`, async t => {
+  const h = await installer(t, { port: '36904', migration: true, customConfig });
   await h.run();
   assert.equal(await readFile(join(h.service, 'codex-cloud-files.service'), 'utf8'), h.preserved);
   const calls = await readFile(join(h.root, 'calls'), 'utf8');
   assert.doesNotMatch(calls, /stop|restart/);
-  assert.doesNotMatch(calls.split('\n').find(line => line.includes(' enable ')), /codex-cloud-files/);
+  const enabled = calls.split('\n').filter(line => line.includes(' enable ')).join('\n');
+  assert.match(enabled, /codex-cloud-panel\.service/);
+  assert.doesNotMatch(enabled, /codex-cloud-files/);
   assert.match(await readFile(join(h.service, 'codex-cloud-panel.service'), 'utf8'), /Wants=codex-cloud-files.service/);
 });
 
