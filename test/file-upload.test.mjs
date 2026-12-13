@@ -222,3 +222,75 @@ test('guest rename consumes a new file quota while versioned replacement credits
   assert.equal(app.files.get('keep').toString(), 'original');
   assert.equal(app.received.filter(req => req.method === 'PUT').every(req => req.headers['x-codex-upload-quota'] === 'temporary-v1'), true);
 });
+
+test('downloads drain a connection-close helper even while the downstream reader pauses', { timeout: 15000 }, async t => {
+  const app = await fixture({ mode: 'terminal' }); t.after(() => app.close()); await app.login();
+  const version = 'c'.repeat(64), block = Buffer.alloc(64 * 1024, 37);
+  app.panel.server.prependListener('request', (req, res) => {
+    if (!req.url.startsWith('/api/files/test.bin')) return;
+    res.cork();
+    setTimeout(() => res.uncork(), 50);
+  });
+  let count = 0, requests = 0;
+  const helper = http.createServer((req, res) => {
+    requests++;
+    assert.equal(req.headers['if-match'], '"' + version + '"');
+    assert.ok(req.headers.authorization === 'Bearer ' + app.config.agentSecret);
+    // The Python helper streams 64 KiB blocks, then immediately closes.
+    res.writeHead(200, { connection: 'close', etag: '"' + version + '"', 'content-length': block.length * count });
+    for (let index = 0; index < count; index++) res.write(block);
+    res.end();
+  });
+  helper.listen(0, '127.0.0.1'); await once(helper, 'listening');
+  t.after(() => new Promise(resolve => { helper.close(resolve); helper.closeAllConnections(); }));
+  app.config.fileAgentUrl = 'http://127.0.0.1:' + helper.address().port;
+  for (count of [2, 3, 16, 128]) {
+    const response = await new Promise((resolve, reject) => {
+      http.get(app.config.origin + '/api/files/test.bin?version=' + version, {
+        agent: false, headers: { origin: app.config.origin, cookie: app.cookie },
+      }, resolve).on('error', reject);
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers.etag, '"' + version + '"');
+    let size = 0;
+    for await (const bytes of response) {
+      if (!size) await new Promise(resolve => setTimeout(resolve, 50));
+      size += bytes.length;
+      assert.ok(bytes.equals(Buffer.alloc(bytes.length, 37)));
+    }
+    assert.equal(size, count * block.length);
+  }
+  assert.equal(requests, 4);
+});
+
+test('HTTP downloads close upstream on stale metadata and cancellation without retrying', { timeout: 10000 }, async t => {
+  const app = await fixture({ mode: 'terminal' }); t.after(() => app.close()); await app.login();
+  const version = 'b'.repeat(64), requests = [];
+  let closed;
+  const helper = http.createServer((req, res) => {
+    requests.push(req.url);
+    if (req.url === '/files/rejected') {
+      res.writeHead(412, { 'content-type': 'application/json' });
+      return res.end('{"error":"changed"}');
+    }
+    res.once('close', closed);
+    res.writeHead(200, { etag: '"' + (req.url === '/files/stale' ? 'a'.repeat(64) : version) + '"' });
+    res.write('partial body');
+  });
+  helper.listen(0, '127.0.0.1'); await once(helper, 'listening');
+  t.after(() => new Promise(resolve => { helper.close(resolve); helper.closeAllConnections(); }));
+  app.config.fileAgentUrl = 'http://127.0.0.1:' + helper.address().port;
+  for (const name of ['rejected', 'stale', 'cancel']) {
+    const disconnected = new Promise(resolve => { closed = resolve; });
+    const response = await app.request('/api/files/' + name + '?version=' + version);
+    if (name === 'cancel') {
+      assert.equal(response.status, 200);
+      await response.body.cancel();
+    } else {
+      assert.equal(response.status, 412);
+      assert.equal((await response.json()).code, 'file_version_changed');
+    }
+    if (name !== 'rejected') await disconnected;
+  }
+  assert.deepEqual(requests, ['/files/rejected', '/files/stale', '/files/cancel']);
+});

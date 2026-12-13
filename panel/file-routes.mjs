@@ -1,8 +1,20 @@
 import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { get as httpGet } from 'node:http';
 import { readUploadHeaders, uploadHeaders, uploadResult, validTransferName, validFileVersion, UPLOAD_PROTOCOL, FILE_DELETE_PROTOCOL, fileDeleteOptions, fileDeleteResult } from './public/file-upload.js';
 
 const MAX_UPLOAD = 50 * 1024 * 1024;
+
+// The private helper closes after the last block. On Node 24.21 a paused
+// fetch body can hit an Undici assertion at that EOF. Keep the download on
+// Node streams end-to-end so the downstream reader controls backpressure.
+function openDownload(url, headers, signal) {
+  return new Promise((resolve, reject) => {
+    const request = httpGet(url, { agent: false, headers, signal, maxHeaderSize: 16384 }, resolve);
+    request.once('error', error => reject(signal.aborted ? signal.reason : error));
+  });
+}
+
 export function isFileRoute(path, method) {
   if (method === 'GET') return path === '/api/files' || path.startsWith('/api/files/') || path.startsWith('/api/file-progress/');
   return method === 'POST' && path === '/api/files/delete' || method === 'PUT' && path.startsWith('/api/files/');
@@ -66,7 +78,7 @@ export function createFileRoutes({ config, requireSession, requireWrite, cookieT
       const token = cookieToken(req.headers.cookie), progressId = req.headers['x-codex-transfer-id'];
       if (progressId !== undefined && (req.method !== 'PUT' || typeof progressId !== 'string' || !/^[a-f0-9]{32}$/.test(progressId))) throw new HttpError(400, '上传进度标识无效');
       const transfer = fileTransfers.begin(req, res, () => authorized(token), session.role === 'temporary' && req.method === 'PUT', progressId ? { id: progressId, owner: token, size: Number(req.headers['content-length']) } : undefined);
-      let uploadStream;
+      let uploadStream, download;
       try {
         if (req.method === 'PUT') {
           const length = Number(req.headers['content-length']);
@@ -101,28 +113,30 @@ export function createFileRoutes({ config, requireSession, requireWrite, cookieT
           if ([400, 409, 412, 413, 429, 507].includes(response.status) && result && typeof result === 'object' && !Array.isArray(result)) result.outcome ??= 'rejected';
           return reply(res, response.status, result);
         }
-        const response = await fetchHelper(`${config.fileAgentUrl || config.agentUrl}/files/${encodeURIComponent(name)}`, {
-          headers: { authorization: `Bearer ${config.agentSecret}`, ...(version ? { 'if-match': '"' + version + '"' } : {}) }, signal: transfer.signal,
-        });
+        download = await openDownload(`${config.fileAgentUrl || config.agentUrl}/files/${encodeURIComponent(name)}`, {
+          authorization: `Bearer ${config.agentSecret}`, ...(version ? { 'if-match': '"' + version + '"' } : {}),
+        }, transfer.signal);
         transfer.check();
-        if (!response.ok) {
-          const result = await helperJSON(response);
+        const status = download.statusCode;
+        if (status !== 200) {
+          if (status < 400) throw Object.assign(new HttpError(502, '本机服务响应状态异常，结果未确认'), { outcome: 'unknown' });
+          // Keep the existing bounded JSON reader for error responses only.
+          const result = await helperJSON({ headers: new Headers(download.headers), body: Readable.toWeb(download, { strategy: { highWaterMark: 1 } }) });
           transfer.check();
-          if (response.status >= 400 && response.status < 500 && response.status !== 408 &&
-              result && typeof result === 'object' && !Array.isArray(result)) {
+          if (status < 500 && status !== 408 && result && typeof result === 'object' && !Array.isArray(result)) {
             result.outcome ??= 'rejected';
-            if (version && response.status === 412) result.code = 'file_version_changed';
+            if (version && status === 412) result.code = 'file_version_changed';
           }
-          return reply(res, response.status, result);
+          return reply(res, status, result);
         }
-        const etag = response.headers.get('etag');
+        const etag = download.headers.etag;
         if (version && etag !== '"' + version + '"') throw new HttpError(412, '文件已变化，请刷新列表后重试', 'file_version_changed');
-        const length = response.headers.get('content-length');
-        if (length !== null && Number(length) > MAX_UPLOAD) transfer.extendDownloadDeadline();
+        const length = download.headers['content-length'];
+        if (Number(length) > MAX_UPLOAD) transfer.extendDownloadDeadline();
         transfer.downloadProgress();
         const filename = encodeURIComponent(name).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
-        res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${filename}`, ...(response.headers.has('content-length') ? { 'content-length': response.headers.get('content-length') } : {}), ...(/^"[a-f0-9]{64}"$/.test(etag || '') ? { etag } : {}) });
-        await pipeline(response.body, async function* (source) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${filename}`, ...(length !== undefined ? { 'content-length': length } : {}), ...(/^"[a-f0-9]{64}"$/.test(etag || '') ? { etag } : {}) });
+        await pipeline(download, async function* (source) {
           for await (const bytes of source) {
             transfer.downloadProgress();
             yield bytes;
@@ -130,6 +144,7 @@ export function createFileRoutes({ config, requireSession, requireWrite, cookieT
         }, res);
         return;
       } finally {
+        download?.destroy();
         if (uploadStream) { req.unpipe(uploadStream); uploadStream.destroy(); }
         transfer.finish();
       }
