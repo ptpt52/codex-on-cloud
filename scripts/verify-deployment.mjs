@@ -30,7 +30,7 @@ export const help = `用法：npm run verify:deployment -- [--json] [--login] [-
   --json                 仅输出有界 JSON；使用 npm run --silent 避免 npm 命令前缀
   --help                 显示帮助
 需要 Node.js 22+。不安装、不改配置、不重启服务、不发送终端输入。
-默认不创建认证会话；--login 会临时创建验证会话，可能影响账号会话名额。
+默认不创建认证会话。新版服务的 --login 只借用空闲名额，验收会话最多保留 5 分钟。
 退出码：0 自动项通过（仍需核对人工项）；1 自动项失败；2 参数无效。`;
 
 export function verifyOptions(args) {
@@ -280,7 +280,7 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
     const loggedIn = await attempt('login', async () => {
       const password = (await (dependencies.readPassword || (path => boundedFile(path, 4096, true)))(config.passwordFile)).toString().trim();
       if (password.length < 16 || password.length > 512 || /[\r\n\0]/.test(password)) throw Error('password');
-      const response = await fetch(prefix + 'api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: config.username, password }) });
+      const response = await fetch(prefix + 'api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: config.username, password, verification: true }) });
       const name = config.role === 'center' ? 'coc_session_center_admin' : 'coc_session' + (config.nodeId ? '_' + config.nodeId : '');
       cookie = response.headers.getSetCookie().find(value => value.startsWith(name + '='))?.split(';')[0];
       const value = await json(response); csrf = value.csrf;

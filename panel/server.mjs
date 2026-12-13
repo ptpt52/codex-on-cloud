@@ -380,7 +380,7 @@ export async function createPanel(config) {
       loginBusy++;
       try {
         const username = canonicalLoginUsername(body.username, login);
-        identity = await auth.verify(username, body.password) ? { role: 'admin' } : await access.verifyTemporary(username, body.password);
+        identity = await auth.verify(username, body.password) ? { role: 'admin', verification: body.verification === true } : await access.verifyTemporary(username, body.password);
       }
       finally { loginBusy--; }
       if (!identity) {
@@ -392,10 +392,10 @@ export async function createPanel(config) {
       }
       failures.delete(key);
       const previous = sessionOf(req);
-      if (previous && owner?.session === previous.hash) lockDesktop();
-      const { token, session } = await auth.create(identity);
+      if (!identity.verification && previous && owner?.session === previous.hash) lockDesktop();
+      const { token, session, cookie } = await auth.create(identity);
       if (!auth.get(token)) throw new HttpError(401, '登录授权已改变，请重新登录');
-      return reply(res, 200, { mode: config.mode || 'desktop', username: session.username || config.username, access: accessState(req, session), csrf: session.csrf, fastConnect: config.fastConnect === true, streamProtocol: config.streamProtocol === 1 ? 1 : 0, modeStandby: config.streamProtocol === 1 && config.mode !== 'terminal' ? 1 : 0, ...await rtcConfig() }, { 'set-cookie': sessionCookie(token, config) });
+      return reply(res, 200, { mode: config.mode || 'desktop', username: session.username || config.username, access: accessState(req, session), csrf: session.csrf, fastConnect: config.fastConnect === true, streamProtocol: config.streamProtocol === 1 ? 1 : 0, modeStandby: config.streamProtocol === 1 && config.mode !== 'terminal' ? 1 : 0, ...await rtcConfig() }, { 'set-cookie': cookie });
     }
     if (path === '/api/me' && req.method === 'GET') {
       const session = requireSession(req);

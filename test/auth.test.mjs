@@ -39,6 +39,29 @@ test('concurrent session creation and revocation persist only the final eight bo
   assert.equal(created.filter(item => restored.get(item.token)).length, 5);
   await assert.rejects(lstat(join(directory, 'sessions.json.tmp')), { code: 'ENOENT' });
 });
+test('verification sessions never displace normal logins or survive a restart', async t => {
+  const { config, directory } = await setup(t);
+  const auth = await createAuth(config), admin = { role: 'admin', verification: true };
+  const existing = await Promise.all(Array.from({ length: 7 }, () => auth.create()));
+  const check = await auth.create(admin);
+  assert.ok(auth.get(check.token));
+  await assert.rejects(auth.create(admin), { status: 429 });
+  const last = await auth.create();
+  assert.equal(auth.get(check.token), null);
+  await assert.rejects(auth.create(admin), { status: 429 });
+  for (const item of [...existing, last]) assert.ok(auth.get(item.token));
+  await auth.revoke(last.token);
+  const interrupted = await auth.create(admin);
+  await auth.revoke(existing.pop().token);
+  await auth.close();
+  const stored = JSON.parse(await readFile(join(directory, 'sessions.json')));
+  assert.equal(stored.sessions.length, 6);
+  const restarted = await createAuth(config);
+  assert.equal(restarted.get(interrupted.token), null);
+  for (const item of existing) assert.ok(restarted.get(item.token));
+  await restarted.close();
+});
+
 test('malformed stored session records are dropped without preserving unknown fields', async t => {
   const { directory, config } = await setup(t), auth = await createAuth(config), created = await auth.create(); await auth.close();
   const file = join(directory, 'sessions.json'), stored = JSON.parse(await readFile(file, 'utf8'));

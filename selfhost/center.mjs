@@ -168,9 +168,9 @@ export async function createSelfhostCenter({
       finally { loginBusy--; }
       if (!valid) throw selfhostError(401, '管理员用户名或密码错误');
       failures.delete(client);
-      const created = await auth.create({ role: 'admin' });
+      const created = await auth.create({ role: 'admin', verification: body.verification === true });
       if (closing || res.destroyed || !auth.get(created.token)) throw selfhostError(401, '登录已失效，请重新登录');
-      return reply(res, 200, { ok: true, csrf: created.session.csrf, username }, { 'set-cookie': [sessionCookie(created.token, authConfig), sessionCookie('', { ...authConfig, nodeId: 'center', entryBasePath: '/' }, true)] });
+      return reply(res, 200, { ok: true, csrf: created.session.csrf, username }, { 'set-cookie': [created.cookie, sessionCookie('', { ...authConfig, nodeId: 'center', entryBasePath: '/' }, true)] });
     }
     if (path === '/api/join' && req.method === 'POST') {
       const client = clientAddress(req); rate(joinRequests, client, 60, 60_000);

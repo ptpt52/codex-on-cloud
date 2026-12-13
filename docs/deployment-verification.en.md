@@ -18,7 +18,9 @@ The default checks do not sign in. To verify a real account and published helper
 npm run verify:deployment -- --login --forward
 ```
 
-`--login` reads the local private password file, creates one verification session, runs the checks and signs out. It occupies an account session slot. The verifier checks the entry's identity before sending credentials and attempts login once. The screen stays locked if already locked, and the verifier does not take control.
+`--login` reads the local private password file, creates one verification session, runs the checks and signs out. The default checks create no session. The verifier checks the entry's identity before sending credentials and attempts login once. The screen stays locked if already locked, and the verifier does not take control.
+
+Updated nodes and self-hosted centers use an available administrator session slot. When all eight slots are occupied, verification returns HTTP 429 and preserves existing logins. Verification sessions live only in memory, expire within five minutes and end on service restart. When space is tight, a regular login replaces a verification session first. Older services may still treat verification as a regular login with the usual lifetime and replacement rules.
 
 Pass `--forward` if you require helpers, so a missing build is reported. The verifier also checks previously published local packages when it finds a publication record, even without this option.
 

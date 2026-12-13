@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 
 const scrypt = promisify(rawScrypt);
 export const SESSION_FILE_LIMIT = 16 * 1024;
+const VERIFICATION_MS = 5 * 60 * 1000;
 export const tokenHash = token => createHash('sha256').update(token).digest('hex');
 export function equal(a, b) {
   const left = Buffer.from(String(a)), right = Buffer.from(String(b));
@@ -71,7 +72,7 @@ export async function createAuth(config, { validSession = () => true } = {}) {
         await unlink(temp);
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       target = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); created = true;
-      await target.writeFile(JSON.stringify({ revision, epoch, sessions: [...sessions.values()] }));
+      await target.writeFile(JSON.stringify({ revision, epoch, sessions: [...sessions.values()].filter(item => !item.verification) }));
       await target.sync(); await target.close(); target = undefined;
       await rename(temp, file); created = false;
     } finally { await target?.close(); if (created) await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
@@ -102,21 +103,30 @@ export async function createAuth(config, { validSession = () => true } = {}) {
     async create(identity = { role: 'admin' }) {
       if (!['admin', 'temporary'].includes(identity.role)) throw Error('登录权限无效');
       if (identity.role === 'temporary' && (!/^[A-Za-z0-9_-]{1,64}$/.test(identity.username || '') || !/^[a-f0-9]{32}$/.test(identity.credentialRevision || '') || !Number.isSafeInteger(identity.expires))) throw Error('临时登录授权无效');
+      const verification = identity.role === 'admin' && identity.verification === true;
+      const sessionMs = verification ? Math.min(config.sessionMs, VERIFICATION_MS) : config.sessionMs;
       const token = randomBytes(32).toString('hex');
-      const session = { hash: tokenHash(token), csrf: randomBytes(24).toString('hex'), expires: Math.min(Date.now() + config.sessionMs, identity.expires ?? Infinity), role: identity.role,
+      const session = { hash: tokenHash(token), csrf: randomBytes(24).toString('hex'), expires: Math.min(Date.now() + sessionMs, identity.expires ?? Infinity), role: identity.role,
+        ...(verification ? { verification: true } : {}),
         ...(identity.role === 'temporary' ? { username: identity.username, credentialRevision: identity.credentialRevision } : {}) };
       for (const [hash, value] of sessions) if (value.expires <= Date.now() || !validSession(value)) sessions.delete(hash);
       const maximum = identity.role === 'temporary' ? 4 : 8;
-      while ([...sessions.values()].filter(value => value.role === identity.role).length >= maximum) {
-        const oldest = [...sessions.values()].find(value => value.role === identity.role); sessions.delete(oldest.hash);
+      const current = [...sessions.values()].filter(value => value.role === identity.role);
+      if (current.length >= maximum) {
+        // A check can borrow a free slot but must never evict a browser.
+        if (verification) throw Object.assign(Error('管理员会话已满，未创建验收会话'), { status: 429, outcome: 'rejected' });
+        const oldest = current.find(value => value.verification) || current[0];
+        sessions.delete(oldest.hash);
       }
       sessions.set(session.hash, session);
-      await save();
-      return { token, session };
+      if (!verification) await save();
+      return { token, session, cookie: sessionCookie(token, { ...config, sessionMs }) };
     },
     async revoke(token) {
-      if (token) sessions.delete(tokenHash(token));
-      await save();
+      if (!token) return;
+      const hash = tokenHash(token), session = sessions.get(hash);
+      sessions.delete(hash);
+      if (!session?.verification) await save();
     },
     close: () => saving,
   };

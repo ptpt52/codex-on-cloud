@@ -126,6 +126,7 @@ test('explicit login creates one session, preserves target headers, always attem
   const report = await verifyDeployment({ login: true }, dependencies(c, calls));
   assert.equal(status(report, 'login'), 'pass'); assert.equal(status(report, 'logout'), 'pass');
   assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => new URL(call.url).pathname), ['/node/work/api/login', '/node/work/api/logout']);
+  assert.equal(JSON.parse(calls.find(call => call.url.endsWith('/api/login')).body).verification, true);
   assert(calls.every(call => call.headers['x-codex-node'] === id && call.headers.origin === 'https://desk.example.test'));
   assert(!JSON.stringify(report).includes(secret)); assert(!JSON.stringify(report).includes(csrf));
   const failed = await verifyDeployment({ login: true }, { ...dependencies(c), readPassword: async () => { throw Error(secret); } });
@@ -209,6 +210,23 @@ for (const mode of ['desktop', 'terminal']) test(`real isolated HTTP validates $
   assert.equal(app.managementStats.restarts, before); assert.equal(app.terminalConnections, 0); assert.deepEqual(app.inputCalls, []);
 });
 
+test('an interrupted verification login expires in five minutes and leaves the active viewer alone', async t => {
+  let now = Date.now(); t.mock.method(Date, 'now', () => now);
+  const app = await fixture(); t.after(() => app.close());
+  await app.login(); assert.equal((await app.claim()).status, 200);
+  const response = await app.request('/api/login', { method: 'POST', body: { username: app.config.username, password: app.config.password, verification: true } });
+  assert.equal(response.status, 200);
+  const cookie = response.headers.get('set-cookie').split(';')[0];
+  assert.ok(/; Max-Age=300(?:;|$)/.test(response.headers.get('set-cookie')));
+  assert.equal((await app.request('/api/backend-version', { headers: { cookie } })).status, 200);
+  assert.equal((await (await app.request('/api/me')).json()).access.full, true);
+  assert.equal(JSON.parse(await readFile(join(app.directory, 'sessions.json'))).sessions.length, 1);
+  now += 300001;
+  assert.equal((await app.request('/api/backend-version', { headers: { cookie } })).status, 401);
+  assert.equal((await (await app.request('/api/me')).json()).access.full, true);
+  assert.deepEqual(app.inputCalls, []);
+});
+
 test('a real isolated node subpath keeps health, UI, login and logout under the same complete entry', async t => {
   const base = '/node/work/', app = await fixture({ mode: 'terminal', nodeId: id, entryBasePath: base }); t.after(() => app.close());
   const isolated = await temporary(t), calls = [];
@@ -225,7 +243,14 @@ test('center role checks homepage, admin subpath and public nodes without requir
   center.server.listen(0, '127.0.0.1'); await once(center.server, 'listening'); t.after(() => center.close());
   const entry = 'http://127.0.0.1:' + center.server.address().port + '/';
   // Host checks expect the configured origin, so route through its declared host.
-  const request = (url, options) => verificationRequest(url, { ...options, headers: { ...options.headers, host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+  const request = async (url, options) => {
+    const response = await verificationRequest(url, { ...options, headers: { ...options.headers, host: '127.0.0.1', origin: 'http://127.0.0.1' } });
+    if (url.pathname === '/admin/api/login') {
+      assert.ok(response.headers.getSetCookie().some(value => value.startsWith('coc_session_center_admin=') && /; Max-Age=300(?:;|$)/.test(value)));
+      assert.equal(JSON.parse(await readFile(join(directory, 'sessions.json'))).sessions.length, 0);
+    }
+    return response;
+  };
   const c = config(resolve('.'), { role: 'center', mode: undefined, nodeId: undefined, kind: 'selfhost-center', entry, services: ['codex-selfhost-center.service'] });
   const report = await verifyDeployment({ login: true }, { loadConfig: async () => c, run: goodRun, request, readPassword: async () => secret });
   assert(report.summary.automatedOk, JSON.stringify(report)); assert.equal(status(report, 'admin-page'), 'pass'); assert.equal(status(report, 'logout'), 'pass');
