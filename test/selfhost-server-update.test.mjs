@@ -49,8 +49,10 @@ test('recovery restores files atomically when the backup and configuration occup
   const config = join(base, 'Caddyfile');
   const options = { ...h, files: [config] };
   await writeFile(config, 'old edge settings', { mode: 0o640 });
+  await chmod(config, 0o640);
   await serverUpdate(options);
   await writeFile(config, 'replaced settings');
+  await chmod(config, 0o600);
   await writeFile(config + '.codex-recover', 'interrupted earlier recovery', { mode: 0o600 });
   await (await serverUpdate({ ...options, recover: true })).rollback();
   assert.equal(await readFile(config, 'utf8'), 'old edge settings');
@@ -85,8 +87,10 @@ test('failed binary upgrades recover the previous executable and remain compatib
   const binaries = [node, frps], opts = { ...h, binaries };
   const old = Buffer.alloc(1024 * 1024 + 1, 13);
   await writeFile(node, old, { mode: 0o755 });
+  await chmod(node, 0o755);
   await serverUpdate(opts);
   await writeFile(node, 'new runtime'); await writeFile(frps, 'new binary', { mode: 0o755 });
+  await chmod(node, 0o600);
   await (await serverUpdate({ ...opts, recover: true })).rollback();
   assert.deepEqual(await readFile(node), old);
   assert.equal((await stat(node)).mode & 0o777, 0o755);
