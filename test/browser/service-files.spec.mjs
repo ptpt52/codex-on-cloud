@@ -173,3 +173,64 @@ test('a progressing file upload survives service heartbeats queued behind file t
   expect(hash(app.files.get('queued-heartbeat.bin'))).toBe(hash(bytes));expect(signals).toBe(1);expect(app.inputCalls).toEqual([]);
  }finally{await app.close();}
 });
+
+for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure reaches the real RTC download without an extra request`, async ({ page }) => {
+  const app = await fixture({ webrtc: true, rfb: true, seamless: true, fastConnect: true });
+  const bytes = Buffer.alloc(512 * 1024, 97);
+  app.files.set('priority.bin', bytes);
+  try {
+    // Keep the viewer on one path. A relay-to-RTC promotion between samples
+    // would deliberately break the sustained-pressure interval.
+    await page.route('**/api/' + mode + '/rtc', route => route.fulfill({ status: 503, json: { error: 'fixture relay' } }));
+    await page.addInitScript(mode => {
+      if (window !== parent) {
+        const descriptor = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount');
+        Object.defineProperty(WebSocket.prototype, 'bufferedAmount', { ...descriptor, get() {
+          return parent.busyStream && new URL(this.url).pathname === '/session/connect' ? 32768 : descriptor.get.call(this);
+        } });
+        return;
+      }
+      localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
+      window.busyStream = false; window.pressureVotes = 0; window.pressureAcks = 0;
+      const { addEventListener: listen, send } = RTCDataChannel.prototype;
+      // Hold at most the first receive window until two real heartbeat samples.
+      const held = [];
+      addEventListener('message', event => {
+        if (!window.busyStream || event.origin !== location.origin || event.data?.type !== 'codex-file-pressure') return;
+        if (++window.pressureVotes === 2) {
+          window.busyStream = false;
+          setTimeout(() => { for (const run of held.splice(0)) run(); }, 0);
+        }
+      });
+      RTCDataChannel.prototype.addEventListener = function(type, listener, options) {
+        if (type !== 'message' || this.label !== 'codex-files') return listen.call(this, type, listener, options);
+        listen.call(this, type, event => {
+          if (typeof event.data !== 'string' && window.pressureVotes < 2) {
+            window.busyStream = true;
+            if (held.length >= 16) throw Error('receive window exceeded');
+            held.push(() => listener.call(this, event));
+          } else listener.call(this, event);
+        }, options);
+      };
+      RTCDataChannel.prototype.send = function(value) {
+        if (this.label === 'codex-files' && typeof value === 'string' && JSON.parse(value).pressure === 1) window.pressureAcks++;
+        return send.call(this, value);
+      };
+    }, mode);
+    await page.goto(app.config.origin);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toContainText(mode === 'desktop' ? '桌面在线' : '终端在线');
+    await page.locator('#files-button').click();
+    await expect(page.locator('#file-transport')).toHaveText(/^文件内容：WebRTC /, { timeout: 15000 });
+    const downloading = page.waitForEvent('download', { timeout: 16000 });
+    await page.locator('.file-row a').click();
+    const stream = await (await downloading).createReadStream(), parts = [];
+    for await (const chunk of stream) parts.push(chunk);
+    expect(hash(Buffer.concat(parts))).toBe(hash(bytes));
+    expect(await page.evaluate(() => window.pressureAcks)).toBeGreaterThan(0);
+    expect(app.received.filter(r => r.url === '/files/priority.bin' && r.method === 'GET')).toHaveLength(1);
+    expect(app.inputCalls).toEqual([]);
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

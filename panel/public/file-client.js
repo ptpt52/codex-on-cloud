@@ -29,7 +29,7 @@ function readBlock(file, start, end, signal) {
   }).then(bytes => { pendingReads--; finish(null, bytes); }, () => { pendingReads--; finish(readError('file_read_failed')); });
  });
 }
-export function createFileClient(channel, failed = () => {}, { window = 4, maxDownload = FILE_MAX, versionedDownloads = false } = {}) {
+export function createFileClient(channel, failed = () => {}, { window = 4, maxDownload = FILE_MAX, versionedDownloads = false, downloadPressure = false } = {}) {
  if (!validTransferWindow(window)) throw Error('文件窗口能力无效');
  if (!Number.isSafeInteger(maxDownload) || maxDownload < FILE_MAX || maxDownload > FILE_DOWNLOAD_MAX) throw Error('文件下载能力无效');
  let active,id=0,recoverable=false,cancelingId=0,cancelTimer;
@@ -37,7 +37,9 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
  const validSink = sink => !!sink && ['write','close','abort'].every(key => typeof sink[key] === 'function');
  const abortSink = (sink, reason) => { try { void Promise.resolve(sink?.abort(reason)).catch(() => {}); } catch {} };
  const settle=(err,result)=>{if(!active)return;const entry=active;active=null;clearTimeout(entry.timer);entry.signal?.removeEventListener('abort',entry.abort);entry.readController?.abort(err);if(err){entry.sinkController?.abort(err);abortSink(entry.sink,err);}err?entry.reject(err):entry.resolve(result);};
- const wire=createFileWire(channel,{timedOut(err){if(active)cancel(active,err);else wire.close(err);},failed(err){clearTimeout(cancelTimer);settle(err);failed(recoverable);},async chunk(bytes){
+ const wire=createFileWire(channel,{
+  ackPressure: downloadPressure ? () => active?.priority?.level || 0 : undefined,
+  timedOut(err){if(active)cancel(active,err);else wire.close(err);},failed(err){clearTimeout(cancelTimer);settle(err);failed(recoverable);},async chunk(bytes){
   if(cancelingId)return;
   const entry=active;
   if(!entry||entry.direction!=='download'||!entry.started||entry.received+bytes.length>entry.size)throw unknown();
@@ -135,7 +137,7 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
   });
  }
  return{
-  notePressure(){if(active?.started && active.direction==='upload' && !active.endSent)active.priority.pressure();},
+  notePressure(){if(active?.started && !active.endSent && !active.finishing)active.priority.pressure();},
   get maxDownload(){return maxDownload;},get versionedDownloads(){return versionedDownloads;},get ready(){return wire.ready&&!cancelingId;},get busy(){return !!active||!!cancelingId;},get progressing(){const age=active?.progressAt===undefined?Infinity:performance.now()-active.progressAt;return age>=0&&age<6000;},upload(file,options,signal,progress){return transfer('upload',file.name,file.size,file,options,signal,undefined,progress);},
  download(name,size,signal,progress,version){return transfer('download',name,size,undefined,undefined,signal,undefined,progress,undefined,version);},
  downloadTo(name,size,sink,signal,progress,version){return transfer('download',name,size,undefined,undefined,signal,undefined,progress,sink,version);},downloadHelper(helper,size,signal,progress){

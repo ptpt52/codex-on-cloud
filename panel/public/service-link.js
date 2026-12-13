@@ -52,6 +52,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
       window: candidate.features?.filesWindow || 4,
       maxDownload: Number.isSafeInteger(candidate.features?.filesDownloadMax) && candidate.features.filesDownloadMax >= FILE_MAX && candidate.features.filesDownloadMax <= FILE_DOWNLOAD_MAX ? candidate.features.filesDownloadMax : FILE_MAX,
       versionedDownloads: candidate.features?.filesDownloadVersion === 1,
+      downloadPressure: candidate.features?.filesAckPressure === 1,
     });
     files = client; channel.addEventListener('open', publish, { once: true });
   }

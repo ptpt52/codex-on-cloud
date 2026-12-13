@@ -17,7 +17,9 @@ export function attachServiceFiles(channel,{valid,headers,port,signal,fail,entry
  const subscriptions=[];
  const adapter={get readyState(){return channel.readyState;},get bufferedAmount(){return channel.bufferedAmount;},send:bytes=>channel.send(bytes),close:()=>channel.close(),
   addEventListener(type,fn){if(type==='message')subscriptions.push(channel.onMessage.subscribe(data=>fn({data})));else if(type==='close')subscriptions.push(channel.stateChange.subscribe(state=>{if(state==='closed')fn();}));else if(type==='error')subscriptions.push(channel.error.subscribe(fn));}};
- const wire=createFileWire(adapter,{control,chunk:receive,timedOut(err){if(active)reject(active,Object.assign(err,{status:408}));else wire.close(err);},failed(){ended=true;clearTimeout(retireTimer);signal.removeEventListener('abort',cancel);for(const subscription of subscriptions.splice(0))subscription?.unSubscribe?.();cleanup();fail(recoverable);}});
+ const wire=createFileWire(adapter,{control,chunk:receive,
+  onAckPressure(level) { if (active?.direction === 'download') active.pressure = level; },
+  timedOut(err){if(active)reject(active,Object.assign(err,{status:408}));else wire.close(err);},failed(){ended=true;clearTimeout(retireTimer);signal.removeEventListener('abort',cancel);for(const subscription of subscriptions.splice(0))subscription?.unSubscribe?.();cleanup();fail(recoverable);}});
  function cleanup(){const entry=active;active=undefined;if(!entry)return;clearTimeout(entry.timer);entry.controller.abort();entry.req?.destroy();entry.res?.destroy();}
  function check(entry){if(!entry||entry!==active||!valid()||signal.aborted||ended)throw fault(401,'文件授权或连接已失效');}
  function finish(entry,value){
@@ -111,7 +113,7 @@ export function attachServiceFiles(channel,{valid,headers,port,signal,fail,entry
   if(length!==entry.size)throw fault(412,'文件大小已变化，请刷新列表后重试');
   wire.send({type:'ready',id:entry.id,size:length,...(entry.window===undefined?{}:{window:entry.window})});let total=0;
   async function* source(){for await(const bytes of res){check(entry);total+=bytes.length;if(total>length)throw fault(502,'下载长度无效');yield bytes;}}
-  await sendFileChunks(source(),wire,()=>active===entry&&valid());check(entry);if(total!==length)throw fault(502,'下载长度不完整');finish(entry,{size:total});
+  await sendFileChunks(source(),wire,()=>active===entry&&valid(),undefined,()=>entry.pressure);check(entry);if(total!==length)throw fault(502,'下载长度不完整');finish(entry,{size:total});
  }
  function cancel(){wire.close();}
  signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();

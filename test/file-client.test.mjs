@@ -262,3 +262,25 @@ test('RTC uploads yield on sustained interactive pressure, then fully recover wi
   assert.deepEqual(sent, Array.from({ length: 128 }, (_, i) => i + 1));
   assert.deepEqual(controls.map(item => item.type), ['start', 'end', 'start', 'end']);
 });
+
+for (const downloadPressure of [false, true]) test(`download ACKs stay prompt and only carry advertised hints (feature ${downloadPressure})`, async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const channel = new Channel(), sent = [];
+  channel.send = data => sent.push(JSON.parse(data));
+  const client = createFileClient(channel, () => {}, { downloadPressure });
+  t.after(() => client.close());
+  const deliver = data => channel.dispatchEvent(new MessageEvent('message', { data }));
+  const pending = client.download('read.bin', 4);
+  deliver(JSON.stringify({ type: 'ready', id: 1, size: 4 }));
+  for (const [index, at] of [0, 500, 2000, 10000].entries()) {
+    now = at;
+    if (index < 3) client.notePressure();
+    deliver(new Uint8Array([0, 0, 0, index + 1, index + 1]).buffer);
+    await new Promise(resolve => setImmediate(resolve));
+    const pressure = downloadPressure ? [0, 1, 2, 0][index] : 0;
+    assert.deepEqual(sent.at(-1), { type: 'ack', seq: index + 1, ...(pressure ? { pressure } : {}) });
+  }
+  deliver(JSON.stringify({ type: 'done', id: 1, size: 4 }));
+  assert.deepEqual([...new Uint8Array(await (await pending).arrayBuffer())], [1, 2, 3, 4]);
+});

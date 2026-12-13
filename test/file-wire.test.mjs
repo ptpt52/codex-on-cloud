@@ -140,3 +140,37 @@ for(const window of [8,16])test(`file wire admits exactly ${window} negotiated c
  const next=left.data(new Uint8Array(1));await next;assert.equal(received,window+1);
  left.close();right.close();
 });
+
+test('download pressure on ACKs drains the outstanding window in order and a plain ACK restores it', async () => {
+  const channel = new Wire(), sent = [], levels = [];
+  channel.send = bytes => sent.push(new DataView(bytes.buffer).getUint32(0));
+  const wire = createFileWire(channel, { failed() {}, onAckPressure(level) { levels.push(level); } });
+  wire.setWindow(16);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const transfer = sendFileChunks([new Uint8Array(28 * FILE_CHUNK)], wire, () => true, undefined, () => levels.at(-1));
+  const ack = (seq, pressure) => channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'ack', seq, pressure }) }));
+  try {
+    await flush(); assert.equal(sent.length, 16);
+    for (let seq = 1; seq <= 12; seq++) ack(seq, 2);
+    await flush(); assert.equal(sent.length, 16);
+    ack(13, 2); await flush(); assert.equal(sent.length, 17);
+    ack(14, 1); await flush(); assert.equal(sent.length, 22);
+    ack(15); await flush(); assert.equal(sent.length, 28);
+    for (let seq = 16; seq <= 28; seq++) ack(seq);
+    await transfer;
+    assert.deepEqual(sent, Array.from({ length: 28 }, (_, i) => i + 1));
+    assert.equal(wire.window, 16);
+  } finally { wire.close(); }
+});
+
+test('invalid, unexpected or out-of-order pressure fields never acknowledge a chunk', async () => {
+  for (const extra of [{ pressure: 0 }, { pressure: -1 }, { pressure: '1' }, { pressure: 3 }, { pressure: 2, seq: 2 }, { pressure: 1, other: 1 }, null]) {
+    const channel = new Wire(), received = [];
+    channel.send = () => {};
+    const wire = createFileWire(channel, { failed() {}, onAckPressure: extra ? value => received.push(value) : undefined });
+    const pending = wire.data(new Uint8Array(1));
+    channel.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'ack', seq: 1, ...(extra || { pressure: 1 }) }) }));
+    await assert.rejects(pending, /确认序号/);
+    assert.deepEqual(received, []);
+  }
+});

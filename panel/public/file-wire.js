@@ -24,7 +24,7 @@ export function createFileBuffer(size) {
 }
 // One ordered stream in each direction, with a negotiated 4/8/16-chunk window.
 // Sequence numbers last for the channel, so old chunks/ACKs cannot be replayed.
-export function createFileWire(channel, { control, chunk, failed, timedOut }, now = () => performance.now()) {
+export function createFileWire(channel, { control, chunk, failed, timedOut, ackPressure, onAckPressure }, now = () => performance.now()) {
   let ended = false, stopping, sent = 0, acknowledged = 0, received = 0, queued = 0, chain = Promise.resolve(), window = LEGACY_TRANSFER_WINDOW, writable;
   let ackCount = 0, ackTotal = 0, maxAck = 0, bufferWait = 0;
   const pending = new Map();
@@ -79,9 +79,14 @@ export function createFileWire(channel, { control, chunk, failed, timedOut }, no
         const value = JSON.parse(event.data);
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw failure('文件消息格式无效');
         if (value.type === 'ack') {
-          if (Object.keys(value).sort().join(',') !== 'seq,type' || value.seq !== acknowledged + 1 || value.seq > sent) throw failure('文件确认序号无效');
+          const fields = Object.keys(value).sort().join(',');
+          const hint = fields === 'pressure,seq,type' && onAckPressure && (value.pressure === 1 || value.pressure === 2);
+          if ((!hint && fields !== 'seq,type') || value.seq !== acknowledged + 1 || value.seq > sent) throw failure('文件确认序号无效');
           acknowledged = value.seq;
           if (stopping) return;
+          // Only a validated, in-order ACK can lower the next send limit.
+          // The first ordinary ACK restores the negotiated cap.
+          onAckPressure?.(hint ? value.pressure : 0);
           const item = pending.get(value.seq); pending.delete(value.seq); clearTimeout(item.timer);
           const elapsed = Math.max(0, now() - item.started); ackCount++; ackTotal = Math.min(2 ** 40, ackTotal + elapsed); maxAck = Math.max(maxAck, elapsed); item.resolve();
         } else Promise.resolve(control(value)).catch(close);
@@ -95,7 +100,10 @@ export function createFileWire(channel, { control, chunk, failed, timedOut }, no
         // ACK grants the sender a fresh slot. Release it before publishing
         // that credit, including when the peer can replenish immediately.
         try { if (!ended) await chunk(bytes.subarray(4)); } finally { queued--; }
-        if (!ended) send({type:'ack',seq});
+        if (!ended) {
+          const pressure = ackPressure?.();
+          send({ type: 'ack', seq, ...(pressure === 1 || pressure === 2 ? { pressure } : {}) });
+        }
       }).catch(close);
     } catch (err) { close(err); }
   });
