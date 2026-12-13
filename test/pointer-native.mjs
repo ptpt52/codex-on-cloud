@@ -72,6 +72,15 @@ try {
   assert.equal(events.includes('ButtonPress'), false, 'A relative move must not click');
   await frame.locator('#pointer-left').click();
   await eventually(() => /ButtonPress[\s\S]*button 1/.test(events) && /ButtonRelease[\s\S]*button 1/.test(events));
+  const leftButton = await frame.locator('#pointer-left').boundingBox();
+  const heldBefore = (events.match(/ButtonPress/g) || []).length;
+  const releaseBefore = (events.match(/ButtonRelease/g) || []).length;
+  const touchPoint = dx => [{ x: leftButton.x + 18 + dx, y: leftButton.y + 18, id: 1 }];
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touchPoint(0) });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touchPoint(60) });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await eventually(() => (events.match(/ButtonRelease/g) || []).length === releaseBefore + 1);
+  assert.equal((events.match(/ButtonPress/g) || []).length, heldBefore + 1);
   await frame.locator('#pointer-right').click();
   await eventually(() => /ButtonPress[\s\S]*button 3/.test(events) && /ButtonRelease[\s\S]*button 3/.test(events));
   await frame.locator('#pointer-drag').click();

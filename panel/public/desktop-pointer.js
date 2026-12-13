@@ -13,6 +13,8 @@ function trackpadGain(distance, elapsed, width) {
 // retains its normal RFB encoder and transport; no second input queue is used.
 export function createDesktopPointer({ viewport, screen, cursor, controls, changed, chooseScroll }) {
   const $ = id => document.getElementById(id);
+  const left = $('pointer-left');
+  let hold, handledTouch = false;
   let canvas, ready = false, options = { pointerMode: 'touch', scrollTarget: 'viewport', pan: false, blocked: true };
   let position, geometry = '', gesture = null, dragging = false, shown = false;
   const available = () => ready && canvas?.isConnected && !options.pan && !options.blocked && !document.hidden && navigator.onLine;
@@ -64,10 +66,16 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
     // touch controls while a synthetic drag is held.
     if (type === 'mousedown' || type === 'mouseup') releaseCapture();
   }
-  function reset() {
+  function reset(keepCursor = false) {
     const wasBusy = dragging || !!gesture;
+    const captured = hold;
+    hold = undefined;
     if (dragging) mouse('mouseup');
-    dragging = false; gesture = null; shown = false;
+    dragging = false; gesture = null; shown = keepCursor === true;
+    if (captured) {
+      left.removeAttribute('data-held');
+      if (left.hasPointerCapture(captured.id)) left.releasePointerCapture(captured.id);
+    }
     render();
     // A connection handoff briefly blocks input. Merely hiding an idle cursor
     // must not turn that handoff into a new user interaction and veto itself.
@@ -115,7 +123,7 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) viewport.addEventListener(type, event => {
     if (options.pointerMode !== 'trackpad' && !gesture) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    if (!available() || type === 'touchcancel' || event.touches.length > 2) { reset(); return; }
+    if (hold || !available() || type === 'touchcancel' || event.touches.length > 2) { reset(); return; }
     const count = event.touches.length;
     if (type === 'touchstart') {
       if (!locate()) return;
@@ -137,7 +145,38 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
       changed();
     }
   }, { capture: true, passive: false });
-  $('pointer-left').addEventListener('click', () => click());
+  // Capture touch on the button, not on the canvas. Mouse and keyboard
+  // activation retain normal click behaviour. Ignore the compatibility click
+  // after a touch, including one delivered after a cancellation or handoff.
+  left.addEventListener('pointerdown', event => {
+    handledTouch = event.pointerType === 'touch';
+    if (!handledTouch) return;
+    event.preventDefault();
+    if (!event.isPrimary || hold || gesture || !available() || options.pointerMode !== 'trackpad') return;
+    if (dragging) { reset(); return; }
+    if (!locate(true)) return;
+    try { left.setPointerCapture(event.pointerId); } catch { return; }
+    hold = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    left.dataset.held = 'true';
+    dragging = shown = true;
+    mouse('mousedown', 1); render(); changed();
+  });
+  function slide(event) {
+    if (!hold || event.pointerId !== hold.id) return;
+    if (!available()) { reset(); return; }
+    const dx = event.clientX - hold.x, dy = event.clientY - hold.y;
+    if (!hold.moved && Math.hypot(dx, dy) < 3 || !dx && !dy) return;
+    hold.moved = true; hold.x = event.clientX; hold.y = event.clientY;
+    move(dx, dy);
+  }
+  left.addEventListener('pointermove', slide);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) left.addEventListener(type, event => {
+    if (!hold || hold.id !== event.pointerId) return;
+    if (type === 'pointerup') slide(event);
+    if (hold) reset(type === 'pointerup');
+  });
+  left.addEventListener('contextmenu', event => { if (handledTouch) event.preventDefault(); });
+  left.addEventListener('click', event => { if (!event.detail || !handledTouch) click(); });
   $('pointer-right').addEventListener('click', () => click(2));
   $('pointer-drag').addEventListener('click', () => {
     if (!available()) return;

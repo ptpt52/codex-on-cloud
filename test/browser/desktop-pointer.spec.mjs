@@ -298,3 +298,40 @@ test('trackpad acceleration respects speed, held selection and the saved opt-out
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('codex-cloud.display.v1')).pointerAccel)).toBe(false);
   } finally { await app.close(); }
 });
+
+test('holding the left touch button drags outside it and releases exactly once on up, cancel and blur', async ({ page, context }) => {
+  const { app, frame, pointers } = await setup(page);
+  const client = await context.newCDPSession(page);
+  try {
+    await trackpad(page);
+    const left = frame.locator('#pointer-left'), box = await left.boundingBox();
+    const touch = (type, dx = 0) => client.send('Input.dispatchTouchEvent', { type,
+      touchPoints: ['touchStart', 'touchMove'].includes(type) ? [{ x: box.x + 20 + dx, y: box.y + 20, id: 1 }] : [] });
+    await left.evaluate(button => button.addEventListener('pointerdown', event => { window.heldId = event.pointerId; }));
+    for (const end of ['tap', 'drag', 'cancel', 'blur', 'capture']) {
+      const start = pointers.length;
+      await touch('touchStart');
+      await expect(left).toHaveAttribute('data-held', 'true');
+      await expect.poll(() => pointers[start]?.buttons).toBe(1);
+      if (end !== 'tap') {
+        // A phone can cross the entire 1600px framebuffer in three swipes.
+        const direction = pointers[start].x > 1000 ? -1 : 1;
+        await touch('touchMove', direction * 56);
+        await expect.poll(() => (pointers.at(-1).x - pointers[start].x) * direction).toBeGreaterThan(40);
+        expect(pointers.at(-1).buttons).toBe(1);
+      }
+      if (end === 'capture') await left.evaluate(button => button.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: window.heldId })));
+      if (end === 'blur') await left.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await touch(end === 'cancel' ? 'touchCancel' : 'touchEnd');
+      await expect.poll(() => pointers.at(-1).buttons).toBe(0);
+      await expect(left).not.toHaveAttribute('data-held');
+      if (end === 'tap' || end === 'drag') await expect(frame.locator('#touch-cursor')).toBeVisible();
+      await expect(frame.locator('#pointer-drag')).toHaveAttribute('aria-pressed', 'false');
+      expect(pointers.slice(start).map(p => p.buttons)).toEqual(end === 'tap' ? [1, 0] : [1, 1, 0]);
+    }
+    const beforeMouse = pointers.length;
+    await left.click();
+    await expect.poll(() => pointers.slice(beforeMouse).map(p => p.buttons)).toEqual([1, 0]);
+    expect(app.inputCalls).toEqual([]);
+  } finally { await client.detach(); await app.close(); }
+});
