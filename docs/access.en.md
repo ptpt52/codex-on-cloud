@@ -103,6 +103,8 @@ The command validates input, stops a running `codex-cloud-panel.service`, writes
 
 An administrator password reset invalidates old logins and preserves screen-lock and temporary-account configuration. If you have forgotten both passwords, handle each separately. Resetting or disabling the lock preserves the administrator password and temporary account configuration. When re-enabling the lock, enter a new lock password if you want to replace it. Leaving the field empty retains the prior configuration.
 
+Resetting to the same password also revokes old logins. Once the panel is stopped, the command atomically replaces `data/panel/sessions.json` with a new session epoch and an empty list before writing the password. The temporary `sessions.json.reset.tmp` is limited to 256 bytes with mode 0600. You may need to sign in again even if a subsequent password write fails.
+
 The command reads the account, entry and port from the project's `.env`, ignoring stale deployment variables inherited by an old Codex task. systemctl still runs with the deployment user's normal process environment. A self-hosted node keeps `ENTRY_BASE_PATH`, checks `/node/<slug>/healthz` on recovery and retains the full node URL in the credentials instructions. Root entries check `/healthz`. An invalid node path stops the operation before service shutdown or a password write.
 
 ## Implementation and limits

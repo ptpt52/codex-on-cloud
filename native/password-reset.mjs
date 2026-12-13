@@ -114,6 +114,7 @@ export async function resetPassword(options, { root, platform = process.platform
   if (options.target !== 'unlock') validatePassword(password, options.target);
   cancelled(signal);
   const dataDir = join(root, 'data', 'panel'), secrets = join(root, 'secrets');
+  const sessions = join(dataDir, 'sessions.json');
   await privateDirectory(dataDir);
   let lease;
   try { lease = await acquireFileLock(join(dataDir, 'password-reset.lock'), { legacy: true }); }
@@ -123,6 +124,8 @@ export async function resetPassword(options, { root, platform = process.platform
   try {
     if (options.target === 'admin') {
       await privateDirectory(secrets);
+      await regularTarget(sessions);
+      await regularTarget(sessions + '.reset.tmp', 256);
       for (const name of ['panel_password', 'credentials.txt']) { await regularTarget(join(secrets, name)); await regularTarget(join(secrets, name) + '.reset.tmp', 4096); }
     } else await createAccessControl({ dataDir, username }); // Validate before interrupting a live panel; reload after it stops.
     const current = await serviceState(run, root);
@@ -135,6 +138,9 @@ export async function resetPassword(options, { root, platform = process.platform
     }
     await ensureStopped(port); valid(); attempted = true;
     if (options.target === 'admin') {
+      // Revoke before committing the password, even if it was reused or a
+      // later write fails. No active panel can repopulate the old sessions.
+      await atomicWrite(sessions, JSON.stringify({ epoch: randomBytes(16).toString('hex'), sessions: [] }) + '\n', 256, valid);
       await atomicWrite(join(secrets, 'panel_password'), password + '\n', 2048, valid);
       const entry = origin.origin + (entryBasePath === '/' ? '' : entryBasePath);
       await atomicWrite(join(secrets, 'credentials.txt'), `工作台：${entry}\n用户名：${username}\n密码：${password}\n\n实际入口以 .env 为准。请妥善保管，不要提交到 Git。\n`, 4096, valid);

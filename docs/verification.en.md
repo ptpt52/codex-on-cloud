@@ -10,10 +10,13 @@ Install the locked dependencies in an isolated development checkout and run:
 
 ```sh
 npm ci
+npm run test:env
 npm run check
 npm test
 npm run test:desktop
 ```
+
+`npm run test:env` reports local capabilities. It compares Node.js and Go with CI, locates tmux, script, Xvfb and x11vnc, and probes interface enumeration, IPv4 and IPv6 loopback listeners and Chromium local WebRTC candidates. Warnings leave all tests enabled and their results unchanged. The diagnostic installs no tools and contacts no external STUN server.
 
 Run all three checks for backend changes. For browser behavior, add the browser tests below. Use the development checkout rather than installing a full set of development dependencies on a live terminal-only deployment.
 

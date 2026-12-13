@@ -12,7 +12,7 @@ import { FORWARD_FILES, ARTIFACT_LIMITS, artifactRead, currentGeneration, prepar
 import { compileForward, forwardBuildVersion } from './forward-binary.mjs';
 import { checkWindowsPE, readWindowsRelease, sha256 } from './forward-windows-release.mjs';
 
-export async function buildForward({ root = projectRoot, origin: explicit, signal } = {}, { run, publish = writeStateFile } = {}) {
+export async function buildForward({ root = projectRoot, origin: explicit, signal } = {}, { run, publish = writeStateFile, beforeActivate } = {}) {
   const directory = join(root, 'data', 'forward-client');
   let persisted = {};
   try { persisted = parseEnv(await readStateFile(join(root, '.env'), 65536, true)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -71,6 +71,13 @@ export async function buildForward({ root = projectRoot, origin: explicit, signa
       files.push({ arch, name, size: bytes.length, sha256: hash, build });
     }
     await publish(join(release, 'manifest.json'), JSON.stringify({ version: 2, generation, server, windowsReleaseSHA256: pin, files }) + '\n', { valid, expected: null });
+    // Keep the previous pointer and the build lock through the entry switch.
+    // A failed switch takes the normal unpublished-generation cleanup path.
+    if (beforeActivate) {
+      valid();
+      await beforeActivate();
+      valid();
+    }
     if (await currentGeneration(directory) !== previous) throw Error('助手发布入口已被其他操作修改，未覆盖');
     await publish(join(directory, 'current.json'), JSON.stringify({ version: 1, generation }) + '\n', { valid, expected: previousPointer });
     published = true;

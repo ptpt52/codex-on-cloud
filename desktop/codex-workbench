@@ -3,4 +3,9 @@ set -eu
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 cd "${WORKSPACE_DIR:?}"
 # A separate socket avoids attaching to, or changing, the physical desktop's tmux server.
+# Start the keeper before the first interactive shell, which may exit from
+# bashrc or via Ctrl+D without passing through the web close action.
+if ! tmux -S "${TMUX_SOCKET:?}" has-session -t '=codex-host' 2>/dev/null; then
+    tmux -f "$script_dir/tmux.conf" -S "$TMUX_SOCKET" new-session -d -s codex-host sleep infinity
+fi
 exec tmux -f "$script_dir/tmux.conf" -S "${TMUX_SOCKET:?}" new-session -A -s codex bash "$script_dir/codex-session"

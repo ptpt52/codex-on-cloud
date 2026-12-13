@@ -1,4 +1,4 @@
-import { TERMINAL_IDS } from './terminal-slots.js';
+import { TERMINAL_CAPACITY, TERMINAL_IDS } from './terminal-slots.js';
 
 export const TERMINAL_STATE_KEY = 'codex-cloud.terminals.v1';
 export const DRAFT_LIMIT = 32768;
@@ -9,6 +9,21 @@ const ids = new Set(TERMINAL_IDS);
 export function validTerminalIdentity(value) {
   return !!value && ((value.id === '' && value.token === '') || (ids.has(value.id) && typeof value.token === 'string' && /^%\d{1,10}:\d{1,10}$/.test(value.token)));
 }
+export function validateTerminalCatalog(result) {
+  if (!result || !Number.isInteger(result.limit) || result.limit < 1 || result.limit > TERMINAL_CAPACITY || !Array.isArray(result.terminals) || result.terminals.length > TERMINAL_CAPACITY || result.terminals.some(item =>
+    !TERMINAL_IDS.includes(item?.id) || typeof item.supported !== 'boolean' ||
+    (item.supported ? !validTerminalIdentity(item) : item.token !== null) || typeof item.name !== 'string' || item.name.length > 96
+  ) || new Set(result.terminals.map(item => item.id)).size !== result.terminals.length) throw new Error('终端列表格式无效，请手动刷新');
+  if (result.slots !== undefined && (!Array.isArray(result.slots) || result.slots.length !== result.limit || result.slots.some((item, i) => item?.id !== TERMINAL_IDS[i] || typeof item.name !== 'string' || !item.name || item.name.length > 96))) throw new Error('终端位置格式无效，请手动刷新');
+}
+
+export function terminalChoices(terminalCatalog, terminalSlots, maxTerminals) {
+  const entries = TERMINAL_IDS.map(id => terminalCatalog.find(item => item.id === id)).filter(Boolean);
+  if (terminalSlots.length) entries.push({ id: 'new', name: '新开终端', available: true,
+    supported: terminalCatalog.length < maxTerminals && terminalSlots.some(slot => !terminalCatalog.some(item => item.id === slot.id)) });
+  return entries;
+}
+
 const keyOf = value => value.id ? `${value.id}:${value.token}` : 'window';
 const windowIdentity = { id: '', token: '' };
 function selectionOnly(raw) {
@@ -43,6 +58,16 @@ export function createTerminalState(storage, nodeId = '') {
       if (legacy && legacy.length <= DRAFT_LIMIT) drafts.set('window', { ...windowIdentity, text: legacy });
     }
   } catch { persistenceFailed = true; }
+  // An unsupported layout still identifies a live slot, but cannot identify
+  // its pane. Keep that slot's drafts until a later catalog resolves it.
+  function staleKeys(catalog, active) {
+    const keys = [];
+    for (const [key, draft] of drafts) {
+      if (!draft.id || active && keyOf(active) === key) continue;
+      if (!catalog.some(item => item.id === draft.id && (item.supported === false || item.token === draft.token))) keys.push(key);
+    }
+    return keys;
+  }
   function persist() {
     const raw = JSON.stringify({ version: 1, selection, drafts: [...drafts.values()] });
     if (raw.length > STATE_LIMIT) { persistenceFailed = true; return; }
@@ -101,12 +126,10 @@ export function createTerminalState(storage, nodeId = '') {
       drafts.delete('window'); drafts.set(keyOf(identity), { ...identity, text: draft.text }); persist(); return true;
     },
     stale(catalog, active) {
-      const live = new Set(catalog.map(keyOf));
-      return [...drafts.values()].filter(draft => draft.id && !live.has(keyOf(draft)) && (!active || keyOf(active) !== keyOf(draft))).length;
+      return staleKeys(catalog, active).length;
     },
     clearStale(catalog, active) {
-      const live = new Set(catalog.map(keyOf));
-      for (const [key, draft] of drafts) if (draft.id && !live.has(key) && (!active || keyOf(active) !== key)) drafts.delete(key);
+      for (const key of staleKeys(catalog, active)) drafts.delete(key);
       persist();
     },
   };

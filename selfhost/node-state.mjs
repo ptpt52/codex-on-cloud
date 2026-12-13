@@ -39,6 +39,20 @@ function panelTarget(connection) {
   return { origin: connection.origin, slug: connection.slug, nodeId: connection.nodeId, path: connection.path };
 }
 
+function nodeCredentials(text, connection) {
+  return text?.replace(/^工作台：.*$/m, '工作台：' + connection.origin + connection.path) ?? null;
+}
+
+// Older backups recorded only the origin. A password reset rewrites the line
+// using the exact node URL from .env. Accept only that same managed target.
+function resetAddresses(backup) {
+  const { PUBLIC_ORIGIN: origin, ENTRY_BASE_PATH: path, NODE_ID: nodeId } = parseEnv(backup.envAfter);
+  const slug = /^\/node\/([a-z0-9-]{1,48})\/$/.exec(path)?.[1];
+  if (!validPanelTarget({ origin, slug, nodeId, path })) return [];
+  if (backup.version === 2 && (backup.target?.origin !== origin || backup.target.path !== path || backup.target.nodeId !== nodeId)) return [];
+  return ['工作台：' + origin + path];
+}
+
 function validPanelTarget(value) {
   return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 4 &&
     equalsOrigin(value.origin) && typeof value.slug === 'string' && SLUG.test(value.slug) &&
@@ -108,7 +122,7 @@ export async function planPanel(root, connection, { switchExisting = false, repl
       envBefore: current.env,
       envAfter: panelEnvironment(current.env, connection, caFile),
       credentialsBefore: current.credentials,
-      credentialsAfter: current.credentials?.replace(/^工作台：.*$/m, '工作台：' + connection.origin) ?? null,
+      credentialsAfter: nodeCredentials(current.credentials, connection),
       gatewayBefore: current.gatewayBefore,
     };
     backupChanged = true;
@@ -117,10 +131,11 @@ export async function planPanel(root, connection, { switchExisting = false, repl
   const desiredTarget = panelTarget(connection), sameTarget = JSON.stringify(backup.target) === JSON.stringify(desiredTarget);
   if (!sameTarget && !replace) throw Error('Panel 已绑定其他自建节点；切换中心或 slug 必须显式使用 --replace');
   const desiredEnvAfter = mergeEnvironment(current.env, previousEnvAfter, panelEnvironment(backup.envBefore, connection, caFile), [backup.envBefore]);
-  const desiredCredentialsAfter = backup.credentialsBefore?.replace(/^工作台：.*$/m, '工作台：' + connection.origin) ?? null;
+  const desiredCredentialsAfter = nodeCredentials(backup.credentialsBefore ?? current.credentials, connection);
+  const reset = resetAddresses(backup);
   const envBefore = mergeEnvironment(current.env, previousEnvAfter, backup.envBefore, [desiredEnvAfter]);
-  const credentialsBefore = mergeCredentials(current.credentials, previousCredentialsAfter, backup.credentialsBefore, [desiredCredentialsAfter]);
-  const credentialsAfter = mergeCredentials(current.credentials, previousCredentialsAfter, desiredCredentialsAfter, [backup.credentialsBefore]);
+  const credentialsBefore = mergeCredentials(current.credentials, previousCredentialsAfter, backup.credentialsBefore, [desiredCredentialsAfter, ...reset]);
+  const credentialsAfter = mergeCredentials(current.credentials, previousCredentialsAfter, desiredCredentialsAfter, [backup.credentialsBefore, ...reset]);
   if (backup.target.origin !== desiredTarget.origin || backup.target.slug !== desiredTarget.slug || backup.target.nodeId !== desiredTarget.nodeId || backup.target.path !== desiredTarget.path || backup.envAfter !== desiredEnvAfter || backup.credentialsAfter !== desiredCredentialsAfter) backupChanged = true;
   if (backup.envBefore !== envBefore || backup.credentialsBefore !== credentialsBefore || backup.credentialsAfter !== credentialsAfter) backupChanged = true;
   backup = { ...backup, target: desiredTarget, envBefore, envAfter: desiredEnvAfter, credentialsBefore, credentialsAfter };
@@ -146,7 +161,7 @@ export async function planPanelRestore(root) {
     ['credentialsBefore', 'credentialsAfter', 'gatewayBefore'].some(key => backup[key] !== null && (typeof backup[key] !== 'string' || Buffer.byteLength(backup[key]) > 4096))) throw Error('Panel 切换备份内容无效，未恢复');
   const [currentEnv, currentCredentials, currentGateway] = await Promise.all([optional(paths.env, 65536), optional(paths.credentials, 4096), optional(paths.gateway, 4096)]);
   const restoredEnv = currentEnv === null ? backup.envBefore : mergeEnvironment(currentEnv, backup.envAfter, backup.envBefore);
-  const restoredCredentials = currentCredentials === null ? backup.credentialsBefore : mergeCredentials(currentCredentials, backup.credentialsAfter, backup.credentialsBefore);
+  const restoredCredentials = currentCredentials === null ? backup.credentialsBefore : mergeCredentials(currentCredentials, backup.credentialsAfter, backup.credentialsBefore, resetAddresses(backup));
   if (currentGateway !== null && currentGateway !== backup.gatewayBefore) throw Error('Gateway 配置在自建接入后被修改，未覆盖');
   return { paths, backupText, files: [
     { path: paths.env, expected: currentEnv, restore: restoredEnv, limit: 65536 },

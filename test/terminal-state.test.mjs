@@ -1,8 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTerminalState, DRAFT_LIMIT, DRAFT_SLOTS, STATE_LIMIT, TERMINAL_STATE_KEY } from '../panel/public/terminal-state.js';
+import { createTerminalState, validateTerminalCatalog, terminalChoices, DRAFT_LIMIT, DRAFT_SLOTS, STATE_LIMIT, TERMINAL_STATE_KEY } from '../panel/public/terminal-state.js';
 const main = { id: 'main', token: '%0:4000' }, auxiliary = { id: 'aux1', token: '%1:4100' }, current = { id: '', token: '' };
 function memory() { const map = new Map(); return { map, getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) }; }
+
+test('catalog validation rejects ambiguous slots and counts a split terminal against capacity', () => {
+  const first = { ...main, supported: true, name: '主终端' }, split = { id: 'aux1', supported: false, token: null, name: '分屏' };
+  const slots = [first, split].map(({ id, name }) => ({ id, name }));
+  const catalog = { limit: 2, slots, terminals: [split, first] };
+  validateTerminalCatalog(catalog);
+  const entries = terminalChoices(catalog.terminals, slots, catalog.limit);
+  assert.deepEqual(entries.map(item => item.id), ['main', 'aux1', 'new']);
+  assert.equal(entries.at(-1).supported, false);
+  assert.throws(() => validateTerminalCatalog({ ...catalog, terminals: [first, first] }), /终端列表/);
+  assert.throws(() => validateTerminalCatalog({ ...catalog, slots: [...slots].reverse() }), /终端位置/);
+  assert.throws(() => validateTerminalCatalog({ ...catalog, terminals: [{ ...split, token: auxiliary.token }] }), /终端列表/);
+});
+
+test('cleanup retains drafts for a temporarily split session and removes only confirmed stale identities', () => {
+  const storage = memory(), state = createTerminalState(storage);
+  const split = [main, { id: auxiliary.id, supported: false, token: null }];
+  state.save(auxiliary, 'unsent'); state.choose(main);
+  assert.equal(state.stale(split, main), 0);
+  state.save({ id: 'aux2', token: '%2:4200' }, 'ended');
+  assert.equal(state.stale(split, main), 1);
+  state.clearStale(split, main);
+  assert.equal(createTerminalState(storage).read(auxiliary), 'unsent');
+  assert.equal(state.stale([main, auxiliary], main), 0);
+  assert.equal(state.stale([main, { ...auxiliary, token: '%3:4300' }], main), 1);
+});
 
 test('shared-origin nodes with identical pane identities keep independent drafts and do not adopt unscoped legacy text', () => {
   const storage = memory(); Object.defineProperty(storage, 'length', { get: () => storage.map.size }); storage.key = index => [...storage.map.keys()][index] ?? null;

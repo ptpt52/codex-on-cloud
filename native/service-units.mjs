@@ -1,4 +1,13 @@
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export function userServiceDirectory(configHome = process.env.XDG_CONFIG_HOME) {
+  // The virtual XFCE profile belongs only to the desktop, never to systemd.
+  const desktop = fileURLToPath(new URL('../data/desktop/config', import.meta.url));
+  const persistent = configHome && isAbsolute(configHome) && resolve(configHome) !== desktop ? configHome : join(homedir(), '.config');
+  return join(persistent, 'systemd', 'user');
+}
 
 function quote(value) {
   if (/[\r\n\0]/.test(value)) throw Error('服务路径不能包含换行或 NUL');

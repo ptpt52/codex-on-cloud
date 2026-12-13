@@ -120,7 +120,7 @@ export async function deploy(values, context = {}) {
   try { return await deployUnderLease(values, { ...context, lease, operationId: randomBytes(16).toString('hex') }); }
   finally { await lease.release(); }
 }
-async function deployUnderLease(values, { root = projectRoot, run = execute, health = checkHealth, log = console.log, lease, operationId, publicationFactory,
+async function deployUnderLease(values, { root = projectRoot, run = execute, health = checkHealth, log = console.log, lease, operationId, publicationFactory, buildPublicHelpers,
   platform = process.platform, uid = process.getuid?.(), username = userInfo().username, nodeVersion = process.versions.node,
   wslNetwork = configureWSLNetwork } = {}) {
   if (platform !== 'linux') throw new Error('服务端需要 Linux 和 systemd；Mac/Windows 可运行端口映射助手');
@@ -210,14 +210,15 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
   const publication = values.domain ? await publicationFactory(values, { root, deploymentLease: lease, operationId }) : null;
   const target = values.domain ? { domain: values.domain.toLowerCase(), zone: values.zone.toLowerCase() } : null;
   const publish = async (label, action) => { log(label); lease.check(); return publication[action](target); };
-  let prepared = false, panelTouched = false;
-  try {
-    if (publication) { prepared = true; await publish('准备 Cloudflare 本机配置（保留当前公网入口）', 'prepare'); }
-    if (values['build-forward']) await step('构建端口映射助手', process.execPath, ['scripts/build-forward.mjs']);
+  const panel = 'codex-cloud-panel.service', panelWasActive = active[selectedServices.indexOf(panel)].status === 0;
+  let prepared = false, panelTouched = false, committed = false;
+  async function activateEntry() {
+    // A failed multi-unit start may already have started a previously stopped panel.
+    if (!panelWasActive) panelTouched = true;
     await native('start');
-    for (const service of ['codex-cloud-files.service', 'codex-cloud-manager.service', 'codex-cloud-panel.service']) {
+    for (const service of ['codex-cloud-files.service', 'codex-cloud-manager.service', panel]) {
       if (active[selectedServices.indexOf(service)].status === 0) {
-        if (service === 'codex-cloud-panel.service') panelTouched = true;
+        if (service === panel) panelTouched = true;
         await step('更新后台：' + service + '（原任务保留；面板重启后助手重新接入）', 'systemctl', ['--user', 'restart', service]);
       }
     }
@@ -233,13 +234,34 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
       if ((await call('systemctl', ['--user', 'is-active', '--quiet', service], true)).status !== 0) throw new Error(service + ' 未运行，请执行 npm run native:status 检查');
     }
     await health(); lease.check();
-    if (publication) await publish('服务已就绪：提交 Cloudflare 公网入口', 'commit');
+    if (publication) {
+      await publish('服务已就绪：提交 Cloudflare 公网入口', 'commit');
+      committed = true;
+    }
+  }
+  try {
+    if (publication) { prepared = true; await publish('准备 Cloudflare 本机配置（保留当前公网入口）', 'prepare'); }
+    if (publication && values['build-forward']) {
+      log('构建端口映射助手，公网入口提交后切换下载版本');
+      const build = buildPublicHelpers ?? (await import('./build-forward.mjs')).buildForward;
+      await build({ root }, { beforeActivate: activateEntry });
+    } else {
+      if (values['build-forward']) await step('构建端口映射助手', process.execPath, ['scripts/build-forward.mjs']);
+      await activateEntry();
+    }
   } catch (error) {
+    if (committed) throw new Error(error.message + '；公网入口已提交，助手发布未确认，请核对下载项并运行 npm run build:forward');
     if (prepared) {
+      let rollback;
       try {
-        const rollback = await publish('发布失败：回退本次配置', 'rollback');
-        if (panelTouched && rollback.rolledBack) await step('恢复原入口配置的面板（保留任务）', 'systemctl', ['--user', 'restart', 'codex-cloud-panel.service']);
+        rollback = await publish('发布失败：回退本次配置', 'rollback');
       } catch { throw new Error(error.message + '；回退未能确认，请检查 data/cloudflare-publication.json 并执行 --rollback'); }
+      if (panelTouched && rollback.rolledBack) {
+        try {
+          await step(panelWasActive ? '恢复原入口配置的面板（保留任务）' : '恢复面板原有停止状态', 'systemctl', ['--user', panelWasActive ? 'restart' : 'stop', panel]);
+          if (panelWasActive) await health();
+        } catch (recovery) { throw new Error(error.message + '；本机配置已回退，面板恢复未确认：' + recovery.message); }
+      }
     }
     throw error;
   }

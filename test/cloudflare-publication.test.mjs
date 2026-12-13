@@ -182,6 +182,34 @@ test('a lost prepare acknowledgement still rolls back only the operation that ac
  assert.ok(h.calls.every(call=>call.method==='GET'));
 });
 
+for (const failure of ['dns', 'health', 'initially stopped']) test('deploy restores panel state after ' + failure, async t => {
+  const h = await fixture(t, { fresh: true }), token = join(h.root, 'test-api-token');
+  await writeFile(token, 'synthetic-api-token', { mode: 0o600 });
+  const read = () => readFile(join(h.root, '.env'), 'utf8');
+  const running = failure !== 'initially stopped';
+  let live = running ? h.env : null, checks = 0;
+  h.fail = ({ path, method }) => failure === 'dns' && method === 'POST' && path.includes('/dns_records') ? { after: true } : null;
+  await assert.rejects(deploy({ ...h.options, 'api-token-file': token, 'skip-wsl-network': true }, {
+    root: h.root, log() {}, publicationFactory: async (_, context) => h.make(context),
+    async health() {
+      checks++;
+      assert.equal(live, await read());
+      if (checks === 1 && failure !== 'dns') throw Error('staged health failed');
+    },
+    async run(_, args) {
+      const unit = args.at(-1), panel = unit === 'codex-cloud-panel.service';
+      if (args.includes('is-system-running')) return { status: 0, stdout: 'running\n' };
+      if (args.includes('is-active')) return { status: unit === 'codex-cloud-terminal.service' || panel && !live ? 3 : 0 };
+      if (args.includes('start') && !live || panel && args.includes('restart')) live = await read();
+      if (args.includes('stop')) { assert.ok(panel); live = null; }
+      return { status: 0, stdout: '' };
+    },
+  }), failure === 'dns' ? /lost acknowledgement/ : /staged health failed/);
+  assert.equal(await read(), h.env);
+  assert.equal(live, running ? h.env : null);
+  assert.equal(checks, running ? 2 : 1);
+});
+
 test('explicit standalone rollback validates the requested domain and zone before any modification',async t=>{
  const h=await fixture(t),p=h.make();await p.prepare(h.options);const path=join(h.root,'data/cloudflare-publication.json'),record=await readFile(path,'utf8');
  for(const target of [{...h.options,domain:'other.example.test'},{...h.options,zone:'other.test'}])await assert.rejects(p.rollback(target),{status:409});

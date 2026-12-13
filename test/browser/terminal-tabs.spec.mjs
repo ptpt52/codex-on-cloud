@@ -108,6 +108,27 @@ test('composition in the native terminal disables session selection until it end
   } finally { await app.close(); }
 });
 
+test('a temporarily split auxiliary terminal keeps its draft until its layout is recognized again', async ({ page }) => {
+  const app = await setup(page);
+  try {
+    await choose(page, 'aux1'); await openInput(page); await page.locator('#mobile-input').fill('分屏草稿'); await choose(page, 'main');
+    await page.route('**/api/terminals', async route => {
+      const response = await route.fetch(), value = await response.json();
+      Object.assign(value.terminals.find(item => item.id === 'aux1'), { supported: false, token: null });
+      await route.fulfill({ response, json: value });
+    });
+    await openTools(page); await page.locator('#terminals-button').click();
+    await page.locator('.terminal-maintenance summary').click();
+    await expect(page.locator('#clear-stale-drafts')).toBeDisabled();
+    await page.unroute('**/api/terminals');
+    await page.reload();
+    await expect(page.locator('#connection-status')).toContainText('终端在线');
+    await choose(page, 'aux1'); await openInput(page);
+    await expect(page.locator('#mobile-input')).toHaveValue('分屏草稿');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
+
 test('expired drafts are removed only after explicit confirmation while live drafts remain', async ({ page }) => {
   const app = await setup(page);
   try {

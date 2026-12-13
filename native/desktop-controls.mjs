@@ -9,6 +9,8 @@ import { createTerminalManager } from './terminals.mjs';
 import { clipboardSource, readClipboard } from './clipboard.mjs';
 import { createViewportResizer, viewportSize } from './viewport.mjs';
 import { createFixedSizeStore } from './fixed-size.mjs';
+import { desktopEnvironment } from './deployment-mode.mjs';
+export { desktopEnvironment };
 
 const exec = promisify(execFile);
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -47,16 +49,6 @@ async function sessionId(pid) {
     } catch {}
   }
   return found.size === 1 ? [...found][0] : null;
-}
-export function desktopEnvironment(config) {
-  const directory = join(config.root, 'data', 'desktop');
-  const env = { ...config.env, DISPLAY: config.display, XAUTHORITY: join(config.runtime, 'Xauthority'),
-    PATH: `${join(config.root, 'data', 'host-tools', 'usr', 'bin')}:${config.env.PATH}`,
-    WORKSPACE_DIR: config.workspace, TRANSFER_DIR: config.transfer, TMUX_SOCKET: join(config.runtime, 'tmux.sock'),
-    FONTCONFIG_FILE: join(directory, 'fonts.conf'), XDG_CONFIG_HOME: join(directory, 'config'),
-    XDG_CACHE_HOME: join(directory, 'cache'), XDG_DATA_HOME: join(directory, 'share'), LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
-  delete env.DBUS_SESSION_BUS_ADDRESS; delete env.SESSION_MANAGER;
-  return env;
 }
 export function createDesktopControls(config, dependencies = {}) {
   const env = desktopEnvironment(config);

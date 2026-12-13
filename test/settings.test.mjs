@@ -182,6 +182,11 @@ test('unsupported foreground tasks and multiple panes cannot trigger restart; fa
   assert.equal((await completed(controls)).job.status, 'failed');
   await controls.get(); await controls.get(); assert.equal(restarts, 1);
   assert.throws(() => controls.terminal({ action: 'anything; rm' }), { status: 400 });
-  const env = desktopEnvironment({ ...config, display: ':94', workspace: '/workspace', transfer: '/transfer', env: { PATH: '/bin', DBUS_SESSION_BUS_ADDRESS: 'physical', SESSION_MANAGER: 'physical' } });
+  const env = desktopEnvironment({ ...config, display: ':94', workspace: '/workspace', transfer: '/transfer', env: {
+    PATH: '/bin', DBUS_SESSION_BUS_ADDRESS: 'physical', SESSION_MANAGER: 'physical', TMUX: 'physical', TMUX_PANE: '%42',
+    WAYLAND_DISPLAY: 'wayland-1', WAYLAND_SOCKET: '5', XDG_SESSION_TYPE: 'wayland', GDK_BACKEND: 'wayland', QT_QPA_PLATFORM: 'wayland',
+  } });
+  for (const key of ['TMUX', 'TMUX_PANE', 'WAYLAND_DISPLAY', 'WAYLAND_SOCKET']) assert.equal(env[key], undefined);
+  assert.equal(env.XDG_SESSION_TYPE, 'x11'); assert.equal(env.GDK_BACKEND, 'x11'); assert.equal(env.QT_QPA_PLATFORM, 'xcb');
   assert.equal(env.DISPLAY, ':94'); assert.equal(env.TMUX_SOCKET, join(directory, 'tmux.sock')); assert.equal(env.DBUS_SESSION_BUS_ADDRESS, undefined); assert.equal(env.SESSION_MANAGER, undefined);
 });

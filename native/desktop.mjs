@@ -6,6 +6,7 @@ import { constants } from 'node:fs';
 import { join } from 'node:path';
 import net from 'node:net';
 import { settings } from './config.mjs';
+import { desktopEnvironment } from './deployment-mode.mjs';
 import { createViewportResizer } from './viewport.mjs';
 import { createFixedSizeStore } from './fixed-size.mjs';
 import { vncArguments } from './vnc.mjs';
@@ -118,24 +119,14 @@ try {
   try { await writeFile(join(channelDir, 'xfce4-panel.xml'), await readFile(join(config.root, 'native', 'panel.xml')), { flag: 'wx', mode: 0o600 }); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const escapeXml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
-  const fontConfig = join(desktopData, 'fonts.conf');
+  const env = desktopEnvironment(config);
+  const { FONTCONFIG_FILE: fontConfig, XAUTHORITY: xauthority } = env;
   await writeFile(fontConfig, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd"><fontconfig><include>/etc/fonts/fonts.conf</include><dir>${escapeXml(join(config.root, 'data', 'host-tools', 'usr', 'share', 'fonts'))}</dir><cachedir>${escapeXml(join(desktopData, 'cache', 'fontconfig'))}</cachedir></fontconfig>`, { mode: 0o600 });
-  const xauthority = join(config.runtime, 'Xauthority');
   if (stopRequested) await stop();
   await writeFile(xauthority, '', { mode: 0o600 });
   await chmod(xauthority, 0o600);
-  const env = {
-    ...config.env, DISPLAY: config.display, XAUTHORITY: xauthority,
-    LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8', FONTCONFIG_FILE: fontConfig,
-    PATH: `${join(config.root, 'data', 'host-tools', 'usr', 'bin')}:${config.env.PATH}`,
-    WORKSPACE_DIR: config.workspace, TRANSFER_DIR: config.transfer,
-    TMUX_SOCKET: join(config.runtime, 'tmux.sock'),
-    AGENT_PORT: String(config.agentPort), AGENT_SECRET_FILE: join(config.root, 'secrets', 'agent_secret'),
-    XDG_CONFIG_HOME: join(desktopData, 'config'), XDG_CACHE_HOME: join(desktopData, 'cache'), XDG_DATA_HOME: join(desktopData, 'share'),
-    XDG_SESSION_TYPE: 'x11', XDG_CURRENT_DESKTOP: 'XFCE',
-  };
-  delete env.DBUS_SESSION_BUS_ADDRESS;
-  delete env.SESSION_MANAGER;
+  env.AGENT_PORT = String(config.agentPort);
+  env.AGENT_SECRET_FILE = join(config.root, 'secrets', 'agent_secret');
   const auth = spawnSync('xauth', ['-f', xauthority, 'add', config.display, '.', randomBytes(16).toString('hex')], { env, stdio: 'inherit' });
   if (auth.status !== 0) throw new Error('无法生成独立 Xauthority');
   // Reserve a bounded tall framebuffer once; window changes never restart X.

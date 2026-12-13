@@ -42,6 +42,8 @@ npm run deploy -- --domain desk.example.com --zone example.com
 
 The command installs the pinned version of cloudflared, prepares a dedicated tunnel and local configuration, then publishes DNS after the panel, host and file service are ready. It stops on unrelated DNS records or tunnels. To override the default `secrets/cf_token`, append `--api-token-file /path/to/private/file`.
 
+With `--build-forward`, deployment builds all four helper packages and activates their downloads after the public entry commits. If the commit fails and configuration rolls back, the previous downloads remain available. Deployment restarts a previously running panel with its restored configuration and checks readiness. A previously stopped panel returns to its stopped state. If the entry committed but helper publication is unconfirmed, verify the entry and run `npm run build:forward` followed by `npm run verify:deployment -- --forward`.
+
 Sign in at `https://desk.example.com` with the credentials in `secrets/credentials.txt` on the node. Once HTTPS is configured, verify login through the public HTTPS domain.
 
 ## Connect an existing tunnel manually

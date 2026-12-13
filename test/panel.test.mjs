@@ -7,6 +7,14 @@ import WebSocket from 'ws';
 import http from 'node:http';
 import { fixture } from './fixture.mjs';
 
+test('desktop readiness distinguishes an available display from a missing terminal server', async t => {
+  const app = await fixture({ hostHealth: async () => ({ ready: false, display: true, terminal: false, version: 'fixture only' }) });
+  t.after(() => app.close());
+  const response = await app.request('/readyz');
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, host: false, files: true, display: true, terminal: false });
+});
+
 test('authentication, host/origin checks and CSRF protect both API and desktop', async t => {
   const app = await fixture(); t.after(() => app.close());
   assert.equal((await app.request('/api/state')).status, 401);

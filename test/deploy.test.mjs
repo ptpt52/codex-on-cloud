@@ -333,15 +333,28 @@ test('public deployment uses secrets/cf_token without requiring an explicit toke
 test('explicit public deployment passes token file as an argument, builds after origin setup and restarts only an existing panel',async t=>{
   const h=await harness(t,{active:['codex-cloud-desktop.service','codex-cloud-panel.service']});
   const file=join(h.root,'api token $(literal).txt'),secret='fake_test_api_token_never_log';await writeFile(file,secret);
+  h.context.buildPublicHelpers = async ({ root }, { beforeActivate }) => {
+    assert.equal(root, h.root);
+    h.events.push('build');
+    await beforeActivate();
+    h.events.push('activate');
+  };
   await deploy(options(['--domain','desktop.example.com','--zone','example.com','--api-token-file',file,'--build-forward']),h.context);
   const actions=h.calls.filter(c=>!c.capture);
   assert.ok(actions.find(c=>c.args[0]==='scripts/setup.mjs').args.includes('https://desktop.example.com'));
   assert.ok(actions.find(c=>c.args[0]==='scripts/provision-cloudflare.mjs').args.includes(file));
-  assert.ok(actions.findIndex(c=>c.args[0]==='scripts/provision-cloudflare.mjs')<actions.findIndex(c=>c.args[0]==='scripts/build-forward.mjs'));
   assert.deepEqual(actions.filter(c=>c.args.includes('restart')).map(c=>c.args),[['--user','restart','codex-cloud-panel.service']]);
   assert.ok(actions.some(c=>c.args[0]==='scripts/native.mjs'&&c.args[1]==='tunnel'));
   assert.equal(JSON.stringify([h.calls,h.logs]).includes(secret),false);assert.equal(h.healthy,true);
-  assert.deepEqual(h.events,['--prepare-only','health','--commit-only']);
+  assert.deepEqual(h.events,['--prepare-only','build','health','--commit-only','activate']);
+});
+
+test('a helper pointer failure after public commit reports recovery without undoing the active entry', async t => {
+  const h = await harness(t);
+  const file = join(h.root, 'token'); await writeFile(file, 'synthetic-api-token');
+  h.context.buildPublicHelpers = async (_, { beforeActivate }) => { await beforeActivate(); throw Error('pointer failed'); };
+  await assert.rejects(deploy({ domain: 'desktop.example.com', zone: 'example.com', 'api-token-file': file, 'build-forward': true }, h.context), /公网入口已提交.*build:forward/);
+  assert.deepEqual(h.events, ['--prepare-only', 'health', '--commit-only']);
 });
 
 test('public deployment failures keep the public commit uninvoked and request bounded rollback without restarting tasks',async t=>{

@@ -14,6 +14,22 @@ import { removeRelease } from '../native/forward-artifacts.mjs';
 import { fixture as panelFixture } from './fixture.mjs';
 
 const revision = '123456abcdef' + '0'.repeat(28);
+test('a failed entry switch leaves all four old downloads available and removes the staged generation', async t => {
+  const h = await fixture(t), origin = 'https://original.example.test';
+  const old = await buildForward({ root: h.root, origin }, { run: h.run });
+  const downloads = createForwardDownloads(h.directory, { server: origin });
+  const before = await downloads.list();
+  assert.equal(before.length, 4);
+  await assert.rejects(buildForward({ root: h.root, origin: 'https://next.example.test' }, {
+    run: h.run, beforeActivate: async () => {
+      assert.deepEqual(await downloads.list(), before);
+      throw Error('entry switch failed');
+    },
+  }), /entry switch failed/);
+  assert.deepEqual(await downloads.list(), before);
+  assert.deepEqual(await readdir(join(h.directory, 'releases')), [old.generation]);
+});
+
 test('forward builds use persisted configuration instead of the task environment and keep explicit origins', async t => {
   const h = await fixture(t);
   await writeFile(join(h.root, '.env'), 'PUBLIC_ORIGIN=https://current.example.test\n', { mode: 0o600 });

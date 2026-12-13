@@ -179,7 +179,10 @@ export function createCloudflarePublication({ root, socketPath, api: request, re
     if (typeof token !== 'string' || !token || token.length > 4095 || /\s/.test(token)) throw Error('Tunnel运行令牌无效');
     stage.files.token.after = token + '\n'; await save(stage);
     try { await prepareLocal(stage); }
-    catch (error) { await rollback(); throw error; }
+    catch (error) {
+      if (!deploymentLease) await rollback();
+      throw error;
+    }
     return { prepared: true, resumed: false };
   }
   async function cleanup(stage) {
@@ -215,7 +218,12 @@ export function createCloudflarePublication({ root, socketPath, api: request, re
       const stateText = await optional(statePath, 65536), currentState = parse(stateText, '本机部署记录');
       if (!same(currentState, stage.beforeState) && !same(currentState, stage.plan)) throw Error('本机部署归属已变化');
       await write(statePath, next, stateText); stage.phase = 'committed'; await save(stage);
-    } catch (error) { await rollback(); throw error; }
+    } catch (error) {
+      // The outer deploy owns rollback and must observe its result to reload
+      // the restored panel. Standalone commits still recover under this lock.
+      if (!deploymentLease) await rollback();
+      throw error;
+    }
     // Failure removing an obsolete alias never rolls back a working new entry.
     await cleanup(stage); return { published: true };
   }

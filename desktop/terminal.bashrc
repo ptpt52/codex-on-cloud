@@ -2,7 +2,7 @@
 # User development settings may change tools and locale, but must not redirect
 # this shell into the physical desktop or a different private tmux/workspace.
 declare -A codex_cloud_session_values=()
-codex_cloud_session_keys=(HOME DISPLAY WAYLAND_DISPLAY XAUTHORITY TMUX TMUX_PANE TMUX_SOCKET WORKSPACE_DIR TRANSFER_DIR FONTCONFIG_FILE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE)
+codex_cloud_session_keys=(HOME DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET GDK_BACKEND QT_QPA_PLATFORM XAUTHORITY TMUX TMUX_PANE TMUX_SOCKET WORKSPACE_DIR TRANSFER_DIR FONTCONFIG_FILE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE)
 for codex_cloud_key in XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER; do
     if [[ -v $codex_cloud_key ]]; then codex_cloud_session_keys+=("$codex_cloud_key"); fi
 done

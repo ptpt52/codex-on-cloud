@@ -20,6 +20,10 @@ Node user services use the name `codex-cloud-<name>.service`. The self-hosted no
 
 Temporary `codex-view-*` viewers can be reclaimed after they exit. Task panes have a separate lifetime. The permanent `codex-host` keepalive session accepts no web input and does not use a user terminal slot.
 
+Both hosts create the keeper before the first interactive shell. Even after the last shell runs `exit`, the New terminal action opens a fresh shell on the same private server. Older desktops with live user terminals remain usable. The next normal desktop startup creates the keeper, so current tasks can continue.
+
+The updated desktop manager and panel report `display` and `terminal` separately in `/readyz`. They check the virtual display and private tmux sessions. Either check failing sets `host` to `false`. The probes never recreate tasks. A temporarily split terminal still counts against capacity and its drafts survive stale draft cleanup.
+
 ## Recovery rules
 
 The panel and file service have bounded automatic recovery. An unexpected exit triggers a restart after 5 seconds, with up to 3 starts in 60 seconds. A manual stop leaves the service stopped. Recovery of the task host requires explicit maintenance. A failure does not automatically recreate a Codex task.

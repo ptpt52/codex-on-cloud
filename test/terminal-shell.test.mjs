@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { desktopEnvironment } from '../native/desktop-controls.mjs';
 import { createTerminalManager } from '../native/terminals.mjs';
+import { hostHealth } from '../native/host-health.mjs';
 
 const exec = promisify(execFile), source = resolve(import.meta.dirname, '..');
 async function eventually(probe, message) {
@@ -16,6 +17,38 @@ async function eventually(probe, message) {
   }
   assert.fail(message);
 }
+
+test('desktop shell exit preserves the private server for an explicit reopen, even without a browser', { timeout: 20000 }, async t => {
+  const runtime = await mkdtemp(join(tmpdir(), 'codex-desktop-exit-'));
+  const config = { mode: 'desktop', root: source, runtime, workspace: runtime, transfer: runtime, display: ':199',
+    env: { PATH: runtime + ':/usr/bin:/bin', HOME: runtime, TERM: 'xterm-256color', HISTFILE: '/dev/null' } };
+  const env = { ...desktopEnvironment(config), DBUS_SESSION_BUS_ADDRESS: 'unix:path=/dev/null' };
+  const run = async (file, args) => (await exec(file, args, { env, timeout: 3000 })).stdout.trim();
+  const tmux = (...args) => run('tmux', ['-S', env.TMUX_SOCKET, ...args]);
+  t.after(async () => {
+    await tmux('kill-server').catch(() => {});
+    await rm(runtime, { recursive: true, force: true });
+  });
+  // PTY and tmux are real. Only the X display and CLI version probes are fixtures.
+  for (const command of ['xdotool', 'codex']) await writeFile(join(runtime, command), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  await writeFile(join(runtime, '.bashrc'), 'touch "$HOME/shell-ready"\n');
+  const probe = hostHealth(config);
+  assert.equal((await probe()).ready, false);
+  const client = exec('script', ['-qec', 'exec ./desktop/codex-workbench', '/dev/null'], { cwd: source, env, timeout: 10000 });
+  client.catch(() => {});
+  await eventually(() => access(join(runtime, 'shell-ready')).then(() => true, () => false), 'primary shell failed to start');
+  const manager = createTerminalManager(config, { run });
+  const pid = await tmux('display-message', '-p', '-t', '=codex:0.0', '#{pid}');
+  const [main] = (await manager.list()).terminals;
+  await tmux('send-keys', '-t', '=codex:0.0', 'exit', 'Enter');
+  await client;
+  assert.deepEqual((await manager.list()).terminals, []);
+  assert.equal((await probe()).ready, true);
+  const reopened = await manager.manage({ action: 'create', terminalId: 'main', name: '重新打开', view: 'terminal' });
+  assert.equal(reopened.terminals.length, 1);
+  assert.notEqual(reopened.terminals[0].token, main.token);
+  assert.equal(await tmux('display-message', '-p', '-t', '=codex:0.0', '#{pid}'), pid);
+});
 
 test('real auxiliary shells share the primary bashrc, prompt, tools and paste settings without copying live shell state or restarting tasks', { timeout: 20000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'codex-shell-'));

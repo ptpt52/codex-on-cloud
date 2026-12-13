@@ -7,6 +7,8 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { frpcConfig, joinNode, leaveNode, nodeDoctor, nodeStatus, serviceUnit } from '../selfhost/node.mjs';
+import { servicePath } from '../selfhost/node-service.mjs';
+import { resetPassword } from '../native/password-reset.mjs';
 
 const key = 'coc_' + 'a'.repeat(43), credential = 'cocn_' + 'b'.repeat(43);
 
@@ -190,6 +192,35 @@ for (const changed of ['env', 'credentials', 'gateway', 'new-gateway']) test(`le
   assert.deepEqual(await Promise.all(files.map(read)), before);
   assert.deepEqual(h.calls, [], 'pre-existing conflicts cannot stop the active relay or restart the panel');
   assert.equal(releases, 0, 'pre-existing conflicts cannot release central authorization');
+});
+
+test('desktop and SSH maintenance target the same persistent relay unit', t => {
+  const saved = process.env.XDG_CONFIG_HOME;
+  t.after(() => { if (saved === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = saved; });
+  delete process.env.XDG_CONFIG_HOME;
+  const expected = servicePath();
+  process.env.XDG_CONFIG_HOME = join(import.meta.dirname, '..', 'data/desktop/config');
+  assert.equal(servicePath(), expected);
+});
+
+for (const refresh of [false, true]) test(`password reset preserves the node URL and permits ${refresh ? 'refresh then leave' : 'direct leave'} with an old backup`, async t => {
+  const h = await setup(t), options = { root: h.root, server: 'https://desk.example.test', slug: 'node-a', mode: 'terminal', panelPort: 36080, configHome: h.configHome,
+    request: async () => new Response(JSON.stringify(h.joined)), run: h.run, install: async () => '/opt/frpc', promptKey: async () => key };
+  const credentials = join(h.root, 'secrets/credentials.txt'), backupFile = join(h.root, 'data/selfhost-node/panel-backup.json');
+  const entry = options.server + h.joined.entryBasePath;
+  await joinNode(options);
+  assert.ok((await readFile(credentials, 'utf8')).startsWith('工作台：' + entry + '\n'));
+  const backup = JSON.parse(await readFile(backupFile, 'utf8'));
+  backup.credentialsAfter = backup.credentialsAfter.replace(entry, options.server);
+  await writeFile(backupFile, JSON.stringify(backup), { mode: 0o600 });
+  await resetPassword({ target: 'admin', generate: true }, { root: h.root, run: async () => ({ status: 0, stdout: 'LoadState=not-found' }), ensureStopped: async () => {}, log() {} });
+  const reset = await readFile(credentials, 'utf8');
+  if (refresh) {
+    await joinNode(options);
+    assert.ok(await readFile(credentials, 'utf8') === reset);
+  }
+  await leaveNode({ ...options, request: async () => new Response('{"ok":true}') });
+  assert.ok(await readFile(credentials, 'utf8') === reset.replace(entry, 'https://old.example.test'));
 });
 
 for (const refresh of [false, true]) test(`leave preserves unrelated fields, multiline values and login notes${refresh ? ' after a credential refresh' : ''}`, async t => {

@@ -53,7 +53,9 @@ def main():
               'try{const result=await lease.runTerminal(process.execPath,["-e",' + json.dumps(command) + ',process.argv[2],root],'
               '{cwd:root,timeout:' + ('1000' if mode == 'timeout' else '5000') + '});'
               'const tty=JSON.parse(execFileSync("python3",["-I","-c",' + json.dumps(probe) + '],{encoding:"utf8"}));'
-              'console.log("FIXTURE-RESULT:"+JSON.stringify({...result,...tty}));}'
+              # Ctrl+C may flush the prompt's trailing newline before the
+              # driver reads it. Give the result its own line regardless.
+              'console.log("\\nFIXTURE-RESULT:"+JSON.stringify({...result,...tty}));}'
               'finally{await lease.release();}')
     child = subprocess.Popen([node, '--input-type=module', '-e', source, root, os.path.abspath(__file__)],
                              stdin=slave, stdout=slave, stderr=slave, preexec_fn=controlling_terminal)

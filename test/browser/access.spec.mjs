@@ -77,6 +77,7 @@ test('a pending screen lock pauses desktop input and blocks repeated lock reques
     await expect(page.locator('[data-key="Enter"]')).toBeDisabled();
     release();
     await expect(page.locator('#connection-status')).toContainText('屏幕已锁定');
+    await expect(page.locator('#desktop-overlay')).toContainText('请先解锁并接管');
     await expect(page.locator('#desktop-frame')).toBeHidden();
     expect(requests).toBe(1);
     expect(app.inputCalls).toEqual([]);
@@ -89,6 +90,7 @@ test('temporary browser login exposes only status, authenticated helper download
   try {
     await configure(app); await login(page, app, 'visitor', guestPassword);
     await expect(page.locator('#connection-status')).toContainText('临时访问'); await expect(page.locator('#unlock-dialog')).toBeHidden(); await expect(page.locator('#takeover-button')).toBeHidden(); await expect(page.locator('#toggle-controls-button')).toBeHidden(); await expect(page.locator('#terminal-mode')).toBeHidden();
+    await expect(page.locator('#desktop-overlay')).toContainText('临时账号不能修改映射规则');
     await page.locator('#connection-button').click(); await expect(page.locator('#connection-dialog')).toBeVisible(); await page.locator('#close-connection').click();
     await page.locator('#forward-button').click(); await expect(page.locator('#forward-agent-section')).toBeHidden(); await expect(page.locator('#forward-agent-key')).toHaveValue('');
     await page.screenshot({ path: `test-results/${info.project.name}-temporary-device-access.png` });

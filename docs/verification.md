@@ -10,10 +10,13 @@
 
 ```sh
 npm ci
+npm run test:env
 npm run check
 npm test
 npm run test:desktop
 ```
+
+`npm run test:env` 只报告本机环境。它对照 CI 版本检查 Node.js 和 Go，查找 tmux、script、Xvfb 和 x11vnc，并探测网卡枚举、IPv4 / IPv6 回环监听以及 Chromium 的本地 WebRTC 候选地址。警告不跳过测试，也不改变测试结果。该命令不安装工具，不连接外部 STUN 服务。
 
 后端变更至少完成上述三类检查；浏览器行为变更增加浏览器测试。不要为运行测试在活动纯终端部署中补装整套开发依赖。
 

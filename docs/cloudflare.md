@@ -42,6 +42,8 @@ npm run deploy -- --domain desk.example.com --zone example.com
 
 命令安装固定版本 cloudflared，准备专用 Tunnel 和本机配置，确认面板、宿主及文件服务就绪后再发布 DNS。已有无关 DNS 或 Tunnel 会被拒绝，不自动覆盖。API Token 默认从 `secrets/cf_token` 读取，可追加 `--api-token-file /自己的私有文件`。
 
+同时使用 `--build-forward` 时，先构建四个助手包，公网入口提交成功后再切换下载版本。若提交失败且配置已回退，原下载版本保持可用。部署脚本会用原配置重启此前运行的面板并检查就绪状态，原本停止的面板会恢复停止状态。若公网入口已提交而助手发布未确认，先核对入口，再运行 `npm run build:forward` 和 `npm run verify:deployment -- --forward`。
+
 完成后通过 `https://desk.example.com` 登录，账号密码位于本机 `secrets/credentials.txt`。本机配置为 HTTPS 后，登录也应使用 HTTPS 域名；不要用 localhost 的明文页面代替公网验收。
 
 ## 手动接入已有 Tunnel

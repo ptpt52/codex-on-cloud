@@ -3,7 +3,7 @@ import { access, mkdir, writeFile, readFile, chmod } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { maintenanceSettings } from '../native/config.mjs';
-import { serviceUnits } from '../native/service-units.mjs';
+import { serviceUnits, userServiceDirectory } from '../native/service-units.mjs';
 import { deploymentMode, modeServices } from '../native/deployment-mode.mjs';
 import { parseArgs } from 'node:util';
 
@@ -16,7 +16,7 @@ if (values.mode) {
   config.mode = mode;
 }
 const path = `${join(config.root, 'data', 'host-tools', 'usr', 'bin')}:${process.env.PATH}`;
-const serviceDir = join(process.env.HOME, '.config', 'systemd', 'user');
+const serviceDir = userServiceDirectory();
 const selectedUnits = modeServices(config.mode);
 const dependencies = new Map([
   ['Xvfb', 'xvfb'], ['x11vnc', 'x11vnc'], ['xfwm4', 'xfwm4'],

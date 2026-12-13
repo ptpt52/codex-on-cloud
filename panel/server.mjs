@@ -291,7 +291,10 @@ export async function createPanel(config) {
           if (error.status !== 404) throw error;
           result = await agent('/health', { signal: AbortSignal.timeout(1500) });
         }
-        return { ready: result.ready === true, version: result.version || '', transferDir: config.transferDir || '', message: result.ready ? '桌面已就绪' : '桌面正在启动' };
+        const components = typeof result.display === 'boolean' && typeof result.terminal === 'boolean'
+          ? { display: result.display, terminal: result.terminal } : undefined;
+        const message = result.ready ? '桌面已就绪' : components?.display && !components.terminal ? '桌面已启动，私有终端服务未就绪' : '桌面正在启动';
+        return { ready: result.ready === true, components, version: result.version || '', transferDir: config.transferDir || '', message };
       } catch { return { ready: false, version: '', message: '正在等待桌面服务，任务不会因网页断开而停止' }; }
     })();
     healthCache = { at: Date.now(), promise };
@@ -357,7 +360,7 @@ export async function createPanel(config) {
     if (path === '/healthz' && req.method === 'GET') return reply(res, 200, { ok: true });
     if (path === '/readyz' && req.method === 'GET') {
       const [host, files] = await Promise.all([desktopHealth(), fileHealth()]);
-      return reply(res, host.ready && files ? 200 : 503, { ok: host.ready && files, host: host.ready, files, ...(config.nodeId ? { nodeId: config.nodeId } : {}) });
+      return reply(res, host.ready && files ? 200 : 503, { ok: host.ready && files, host: host.ready, files, ...host.components, ...(config.nodeId ? { nodeId: config.nodeId } : {}) });
     }
     if (path === '/api/login' && req.method === 'POST') {
       if (!originAllowed(req)) throw new HttpError(403, '请求来源无效');

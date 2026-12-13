@@ -34,6 +34,7 @@
     "selfhost:server": "node scripts/selfhost-server.mjs",
     "check": "node scripts/check.mjs && eslint . && tsc --allowJs --checkJs --noEmit --strict --skipLibCheck --target es2022 --module nodenext panel/flow-budget.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:env": "node scripts/test-environment.mjs",
     "test:desktop": "python3 -m unittest discover -s test -p '*_test.py'",
     "test:browser": "playwright test",
     "test:compat": "playwright test -c playwright.compat.config.mjs",

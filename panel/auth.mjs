@@ -18,7 +18,8 @@ export async function createAuth(config, { validSession = () => true } = {}) {
   // Older panels do not understand roles. A separate revision domain makes
   // them discard these cookies on rollback instead of promoting guests.
   const legacyRevision = tokenHash(config.password);
-  const revision = tokenHash((config.sessionRevision || 'codex-cloud-role-sessions-v1') + '\0' + config.password);
+  let revision = tokenHash((config.sessionRevision || 'codex-cloud-role-sessions-v1') + '\0' + config.password);
+  let epoch;
   const sessions = new Map();
   const file = join(config.dataDir, 'sessions.json');
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
@@ -33,7 +34,12 @@ export async function createAuth(config, { validSession = () => true } = {}) {
     const bytes = Buffer.alloc(SESSION_FILE_LIMIT + 1), { bytesRead } = await source.read(bytes, 0, bytes.length, 0);
     if (bytesRead > SESSION_FILE_LIMIT) throw new Error('Oversized session file');
     const stored = JSON.parse(bytes.subarray(0, bytesRead).toString('utf8'));
-    const legacy = !config.sessionRevision && stored.revision === legacyRevision;
+    if (stored.epoch !== undefined) {
+      if (typeof stored.epoch !== 'string' || !/^[a-f0-9]{32}$/.test(stored.epoch)) throw Error('Invalid session epoch');
+      epoch = stored.epoch;
+      revision = tokenHash(revision + '\0' + epoch);
+    }
+    const legacy = !epoch && !config.sessionRevision && stored.revision === legacyRevision;
     if ((stored.revision === revision || legacy) && Array.isArray(stored.sessions)) {
       for (const item of stored.sessions.slice(-12)) {
         if (item && typeof item.hash === 'string' && /^[a-f0-9]{64}$/.test(item.hash) && typeof item.csrf === 'string' && /^[a-f0-9]{48}$/.test(item.csrf) && Number.isSafeInteger(item.expires) && item.expires > Date.now()) {
@@ -65,7 +71,7 @@ export async function createAuth(config, { validSession = () => true } = {}) {
         await unlink(temp);
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       target = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); created = true;
-      await target.writeFile(JSON.stringify({ revision, sessions: [...sessions.values()] }));
+      await target.writeFile(JSON.stringify({ revision, epoch, sessions: [...sessions.values()] }));
       await target.sync(); await target.close(); target = undefined;
       await rename(temp, file); created = false;
     } finally { await target?.close(); if (created) await unlink(temp).catch(error => { if (error.code !== 'ENOENT') throw error; }); }

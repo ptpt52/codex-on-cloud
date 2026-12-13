@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { homedir } from 'node:os';
+import { userServiceDirectory } from '../native/service-units.mjs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -44,8 +44,8 @@ WantedBy=default.target
 `;
 }
 
-export function servicePath(configHome = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')) {
-  return join(configHome, 'systemd', 'user', NODE_SERVICE);
+export function servicePath(configHome) {
+  return join(userServiceDirectory(configHome), NODE_SERVICE);
 }
 
 export async function relayState(run) {

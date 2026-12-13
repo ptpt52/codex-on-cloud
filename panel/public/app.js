@@ -2,10 +2,10 @@ import { createShortcutMenu } from './shortcut-menu.js';
 import { SHORTCUT_BY_KEY } from './shortcuts.js';
 import { createForwardUI } from './forward-ui.js';
 import { createWorkspaceLayout, createWorkspacePanels, createHistoryToolsPortal } from './workspace-panels.js';
-import { createTerminalState, validTerminalIdentity, STATE_LIMIT } from './terminal-state.js';
+import { createTerminalState, validateTerminalCatalog, terminalChoices, STATE_LIMIT } from './terminal-state.js';
 import { createViewLifecycle } from './view-lifecycle.js';
-import { TERMINAL_IDS, TERMINAL_CAPACITY, DEFAULT_TERMINAL_LIMIT } from './terminal-slots.js';
-import { createTerminalTabs, createTerminalActions, terminalNameError } from './terminal-tabs.js';
+import { DEFAULT_TERMINAL_LIMIT } from './terminal-slots.js';
+import { createTerminalTabs, createTerminalActions, terminalNameError, renderTerminalRows } from './terminal-tabs.js';
 import { createAccessUI } from './access-ui.js';
 import { HISTORY_ROWS } from './terminal-history-limits.js';
 import { createBrowserPreferences, decodeBrowserPreferences, BROWSER_PREFERENCES_KEY } from './browser-preferences.js';
@@ -273,10 +273,7 @@ function reconcileTerminalSelection(opened) {
   if (terminalMode() && ['invalid', 'closed'].includes(terminalSelectionState) && views.active.loaded && !views.active.terminalAttachment) stopFrame();
 }
 function terminalEntries() {
-  const entries = TERMINAL_IDS.map(id => terminalCatalog.find(item => item.id === id)).filter(Boolean);
-  if (terminalSlots.length) entries.push({ id: 'new', name: '新开终端', available: true,
-    supported: terminalCatalog.length < maxTerminals && terminalSlots.some(slot => !terminalCatalog.some(item => item.id === slot.id)) });
-  return entries;
+  return terminalChoices(terminalCatalog, terminalSlots, maxTerminals);
 }
 function selectTerminal(id) {
   if (confirmation) { closeConfirmation(); renderTerminalList(); return false; }
@@ -758,8 +755,8 @@ function renderConnection() {
   } else if (!navigator.onLine || panelState === 'offline') {
     if (views.active.state !== 'connected') overlay('等待网络恢复', '连接恢复后会继续原来的会话。未确认成功的输入不会自动重发。');
     else $('desktop-overlay').hidden = true;
-  } else if (!owned && permissions.role === 'temporary') overlay('临时访问', '此账号仅可查看连接状态、配置服务器访问本地设备的映射，以及上传和下载共享中转文件。');
-  else if (!owned && permissions.requiresUnlock) overlay('屏幕已锁定', '既有双向端口映射仍可连接；新增或管理本机 → 服务器映射需先解锁。连接状态、本地设备映射和文件中转仍可用。', true);
+  } else if (!owned && permissions.role === 'temporary') overlay('临时访问', '可查看连接状态、上传和下载共享文件，以及查看管理员开放的助手 key。临时账号不能修改映射规则。');
+  else if (!owned && permissions.requiresUnlock) overlay('屏幕已锁定', '已有映射继续运行，连接状态和文件中转仍可用。查看助手 key、设备清单或修改映射规则，请先解锁并接管。', true);
   else if (!owned) overlay('在这里继续工作', terminalOnly ? '终端已在另一页面打开，或服务刚刚重启。接管只切换观看位置，不会重启任务。' : '桌面已在另一页面打开，或服务刚刚重启。接管只切换观看位置，不会重启 Codex。', true);
   else if (terminalMode() && terminalSelectionState === 'closed') {
     overlay('已关闭', '点击下方入口新开终端，或切换到其他终端。');
@@ -1482,70 +1479,12 @@ function renderTerminalList(previousCatalog = []) {
   $('create-terminal-form').dataset.full = String(terminalCapacityFull);
   $('terminal-create-help').textContent = !terminalCatalogVerified ? '请先刷新列表，核对可用名额。' : terminalCapacityFull ? '终端名额已满，结束不用的终端后可再新建。' : '新建后自动切换到该终端。';
   $('terminal-empty').hidden = terminalCatalog.length > 0 || !terminalCatalogVerified;
-  const renameDrafts = new Map();
-  for (const terminal of previousCatalog) {
-    const editor = $(`terminal-edit-${terminal.id}`);
-    if (!terminal.supported || !editor || editor.hidden) continue;
-    const value = editor.querySelector('input').value;
-    // Remember an open editor even before the user types. An untouched field
-    // should still pick up any new name in the refreshed catalog.
-    renameDrafts.set(`${terminal.id}:${terminal.token}`, value === terminal.name ? null : value);
-  }
-  const list = $('terminal-list'); list.replaceChildren();
-  for (const terminal of terminalCatalog) {
-    const row = document.createElement('div'); row.className = 'terminal-row'; row.dataset.terminal = terminal.id; row.dataset.supported = String(terminal.supported);
-    const heading = document.createElement('div'), title = document.createElement('strong'), detail = document.createElement('p'), actions = document.createElement('div');
-    heading.className = 'terminal-row-heading'; actions.className = 'terminal-row-actions'; actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', `${terminal.name} 的操作`);
-    title.textContent = terminal.name; detail.className = 'muted'; detail.textContent = terminal.supported ? `${terminal.primary ? '主终端' : '辅助终端'} · ${terminal.command || '运行中'}` : '包含多个窗格或布局无法识别';
-    heading.append(title);
-    const current = terminal.supported && terminalSelectionState === 'ready' && terminal.id === selectedTerminal && terminal.token === selectedTerminalToken;
-    row.dataset.current = String(current);
-    if (current) { const badge = document.createElement('span'); badge.className = 'terminal-current'; badge.textContent = terminalMode() ? '当前终端' : '输入目标'; heading.append(badge); }
-    const editor = document.createElement('form'), input = document.createElement('input'), edit = document.createElement('button'), rename = document.createElement('button'), cancel = document.createElement('button'), open = document.createElement('button'), close = document.createElement('button');
-    const draft = terminal.supported ? renameDrafts.get(`${terminal.id}:${terminal.token}`) : undefined;
-    editor.className = 'terminal-rename-inline'; editor.id = `terminal-edit-${terminal.id}`; editor.hidden = draft === undefined;
-    input.value = draft ?? terminal.name; input.maxLength = 48; input.required = true; input.autocomplete = 'off'; input.setAttribute('aria-label', `${terminal.id} 终端名称`);
-    edit.type = cancel.type = open.type = close.type = 'button'; rename.type = 'submit';
-    edit.textContent = '重命名'; rename.textContent = '保存名称'; cancel.textContent = '取消'; open.textContent = '打开 / 切换';
-    edit.className = cancel.className = 'secondary'; rename.className = open.className = 'primary';
-    edit.setAttribute('aria-expanded', String(!editor.hidden)); edit.setAttribute('aria-controls', editor.id);
-    const target = { terminalId: terminal.id, terminalToken: terminal.token };
-    edit.addEventListener('click', () => { if (!canManageTerminals() || !terminal.supported) return; editor.hidden = false; edit.setAttribute('aria-expanded', 'true'); input.focus(); input.select(); });
-    cancel.addEventListener('click', () => { editor.hidden = true; input.value = terminal.name; input.setCustomValidity(''); edit.setAttribute('aria-expanded', 'false'); edit.focus(); });
-    let composing = false;
-    editor.addEventListener('submit', async event => {
-      event.preventDefault(); if (!terminal.supported || composing) return;
-      input.setCustomValidity(terminalNameError(input.value));
-      if (!input.reportValidity()) return;
-      const result = await manageTerminals({ action: 'rename', ...target, name: input.value });
-      const dialog = $('terminals-dialog');
-      if (!dialog.open) return;
-      if (result?.ok) { list.querySelector(`[aria-controls="${editor.id}"]`)?.focus(); return; }
-      const focused = document.activeElement;
-      if (result?.outcome === 'rejected' && input.isConnected && !input.disabled && (focused === document.body || focused === dialog || editor.contains(focused))) {
-        input.focus({ preventScroll: true });
-      }
-    });
-    input.addEventListener('compositionstart', () => { composing = true; }); input.addEventListener('compositionend', () => { composing = false; });
-    input.addEventListener('input', () => input.setCustomValidity(''));
-    editor.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && (composing || event.isComposing || event.keyCode === 229)) event.preventDefault();
-      if (event.key === 'Escape' && !composing) { event.preventDefault(); event.stopPropagation(); cancel.click(); }
-    });
-    open.addEventListener('click', () => { if (terminal.supported) requestConfirmation('terminal-open', null, { action: 'open', ...target }); });
-    close.className = 'quiet terminal-close'; close.textContent = '结束终端';
-    close.addEventListener('click', () => { if (terminal.supported) requestConfirmation('terminal-close', null, { action: 'close', ...target }); });
-    editor.append(input, rename, cancel); actions.append(open, edit, close);
-    row.append(heading, detail, actions, editor); list.append(row);
-  }
+  const selected = terminalSelectionState === 'ready' ? { id: selectedTerminal, token: selectedTerminalToken } : null;
+  renderTerminalRows({ terminalCatalog, previousCatalog, selected, terminalMode: terminalMode(), canManageTerminals, manageTerminals, requestConfirmation });
   renderInputControls();
 }
 function updateTerminalCatalog(result, opened) {
-  if (!Number.isInteger(result.limit) || result.limit < 1 || result.limit > TERMINAL_CAPACITY || !Array.isArray(result.terminals) || result.terminals.length > TERMINAL_CAPACITY || result.terminals.some(item =>
-    !TERMINAL_IDS.includes(item?.id) || typeof item.supported !== 'boolean' ||
-    (item.supported ? !validTerminalIdentity(item) : item.token !== null) || typeof item.name !== 'string' || item.name.length > 96
-  ) || new Set(result.terminals.map(item => item.id)).size !== result.terminals.length) throw new Error('终端列表格式无效，请手动刷新');
-  if (result.slots !== undefined && (!Array.isArray(result.slots) || result.slots.length !== result.limit || result.slots.some((item, i) => item?.id !== TERMINAL_IDS[i] || typeof item.name !== 'string' || !item.name || item.name.length > 96))) throw new Error('终端位置格式无效，请手动刷新');
+  validateTerminalCatalog(result);
   terminalCatalog = result.terminals;
   terminalSlots = result.slots || [];
   maxTerminals = result.limit;

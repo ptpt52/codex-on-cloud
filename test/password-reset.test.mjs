@@ -107,6 +107,24 @@ test('admin reset changes only private credentials, revokes old cookies on reloa
   const restored = await createAuth({ ...authConfig, password: newPassword }); assert.equal(restored.get(old.token), null); assert.equal(await restored.verify('operator', newPassword), true); await restored.close();
 });
 
+test('reset revokes sessions even when an administrator reuses the password while the panel is stopped', async t => {
+  const h = await harness(t, { active: false }), policy = await h.policy();
+  const config = { dataDir: h.dataDir, username: 'operator', password: oldPassword, sessionMs: 60000 };
+  const auth = await createAuth(config), login = await auth.create();
+  await auth.close();
+  await resetPassword({ target: 'admin' }, { ...h.context, prompt: async () => oldPassword });
+  const restored = await createAuth(config);
+  assert.equal(restored.get(login.token) === null, true);
+  const fresh = await restored.create();
+  assert.equal(await h.policy(), policy);
+  assert.deepEqual(mutations(h), []);
+  await restored.close();
+  const restarted = await createAuth(config);
+  assert.ok(restarted.get(fresh.token));
+  assert.equal(restarted.get(login.token) === null, true);
+  await restarted.close();
+});
+
 test('screen reset and unlock preserve the latest temporary account and administrator secret', async t => {
   const h = await harness(t);
   h.state.onStop = () => h.access.saveTemporary({ enabled: true, username: 'visitor', password: 'test-only-updated-visitor' });
