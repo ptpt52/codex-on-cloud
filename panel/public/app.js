@@ -360,7 +360,7 @@ function sendDisplayPreferences() {
   if (views.standby) sendStandbyPreferences();
   if (!views.active.loaded || !owned) return;
   $('desktop-frame').contentWindow.postMessage({ type: 'codex-desktop-options', frame: String(views.active.epoch), standby: false, rtc: { ...rtcConfig, hints: directHints.value }, zoom: displayPreferences.zoom, pan: displayPreferences.pan, blocked: inputPaused() || !!accessUI?.blocking,
-    pointerMode: displayPreferences.pointerMode, scrollTarget: displayPreferences.scrollTarget, networkDebug: displayPreferences.networkDebug,
+    pointerMode: displayPreferences.pointerMode, pointerAccel: displayPreferences.pointerAccel, scrollTarget: displayPreferences.scrollTarget, networkDebug: displayPreferences.networkDebug,
     handoff: (views.active.paused || viewportResizing) && !maintenancePending && !controlsState.maintenance && controlsState.available,
     csrf, desktopIme: displayPreferences.desktopIme, ...(terminalMode() ? terminalDisplayOptions() : {}),
     busy: views.active.activationPending || (inputBusy && !desktopTextInput) || inputComposing || terminalBusy || terminalActions.busy || $('terminals-dialog').open || $('terminal-switch-dialog').open || $('draft-leave-dialog').open || !!clipboardUI?.busy || (controlsState.inputBusy && !desktopTextInput) || controlsState.clipboardBusy || settingsBusy || !!confirmation || shortcutMenu.open || !!accessUI?.blocking, revision: displayRevision }, location.origin);
@@ -441,6 +441,8 @@ function renderDisplayControls() {
   $('pan-input-note').hidden = !pan;
   $('mobile-input').setAttribute('aria-describedby', pan ? 'terminal-target-note pan-input-note' : 'terminal-target-note');
   $('pointer-mode').value = displayPreferences.pointerMode;
+  $('pointer-accel-option').hidden = displayPreferences.pointerMode !== 'trackpad';
+  $('pointer-accel').checked = displayPreferences.pointerAccel;
   $('scroll-target').value = displayPreferences.scrollTarget;
   // Older saved preferences could have both inline sections expanded.
   // Input takes the shared panel slot until the user chooses another tool.
@@ -527,6 +529,7 @@ $('end-pan-button').addEventListener('click', () => {
   updateDisplayPreferences({ pan: false });
   restoreDesktopFocus();
 });
+$('pointer-accel').addEventListener('change', () => updateDisplayPreferences({ pointerAccel: $('pointer-accel').checked }));
 $('pointer-mode').addEventListener('change', () => updateDisplayPreferences({ pointerMode: $('pointer-mode').value, pan: false }));
 $('scroll-target').addEventListener('change', () => updateDisplayPreferences({ scrollTarget: $('scroll-target').value }));
 $('toggle-input-button').addEventListener('click', event => toggleWorkspacePanel('input', event.detail > 0));
@@ -1103,7 +1106,7 @@ function sendStandbyPreferences() {
     // Load modules alongside the active viewer, but admit a new standby stream
     // only after the active connection. Its initial offer keeps priority.
     rtc: { ...rtcConfig, hints: directHints.value }, ...(views.active.state === 'connected' ? { csrf } : {}), zoom: displayPreferences.zoom, pan: displayPreferences.pan, networkDebug: displayPreferences.networkDebug,
-    blocked: true, busy: true, revision: displayRevision, pointerMode: displayPreferences.pointerMode, scrollTarget: displayPreferences.scrollTarget,
+    blocked: true, busy: true, revision: displayRevision, pointerMode: displayPreferences.pointerMode, pointerAccel: displayPreferences.pointerAccel, scrollTarget: displayPreferences.scrollTarget,
     ...terminalDisplayOptions() }, location.origin);
 }
 function syncModeStandby() {

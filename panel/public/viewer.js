@@ -245,6 +245,7 @@ window.addEventListener('message', event => {
   preferences.zoom = value.zoom;
   preferences.pan = value.pan;
   if (['touch', 'trackpad'].includes(value.pointerMode)) preferences.pointerMode = value.pointerMode;
+  preferences.pointerAccel = value.pointerAccel === true;
   if (['viewport', 'remote'].includes(value.scrollTarget)) preferences.scrollTarget = value.scrollTarget;
   // Let an already held key/pointer release on the old stream. A handoff is
   // refused below if native input raced with the parent's idle confirmation.

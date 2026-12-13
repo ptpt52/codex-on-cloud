@@ -266,3 +266,35 @@ test('a held trackpad drag defers direct promotion until release and cannot veto
     expect(app.managementStats.restarts).toBe(0);
   } finally { await app.close(); }
 });
+
+test('trackpad acceleration respects speed, held selection and the saved opt-out', async ({ page }) => {
+  const { app, frame } = await setup(page);
+  try {
+    await trackpad(page);
+    const step = elapsed => frame.locator('#viewport').evaluate((viewport, ms) => {
+      const cursor = document.getElementById('touch-cursor');
+      function dispatch(type, x, at) {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, { timeStamp: { value: at }, touches: { value: x ? [{ clientX: x, clientY: 80 }] : [] } });
+        viewport.dispatchEvent(event);
+      }
+      dispatch('touchstart', 50, 0);
+      const before = cursor.getBoundingClientRect().x;
+      dispatch('touchmove', 70, ms);
+      dispatch('touchend', 0, ms + 1);
+      return cursor.getBoundingClientRect().x - before;
+    }, elapsed);
+    expect(await step(100)).toBeCloseTo(20, 1);
+    const fast = await step(12);
+    expect(fast).toBeGreaterThan(21);
+    expect(fast).toBeLessThanOrEqual(32.1);
+    await frame.locator('#pointer-drag').click();
+    expect(await step(12)).toBeCloseTo(20, 1);
+    await frame.locator('#pointer-drag').click();
+    await page.locator('#toggle-controls-button').click();
+    await page.locator('#pointer-accel').uncheck();
+    await page.locator('#close-controls-button').click();
+    expect(await step(12)).toBeCloseTo(20, 1);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('codex-cloud.display.v1')).pointerAccel)).toBe(false);
+  } finally { await app.close(); }
+});

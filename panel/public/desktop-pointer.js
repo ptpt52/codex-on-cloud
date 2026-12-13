@@ -1,5 +1,14 @@
 import { releaseCapture } from '/novnc-bundle.js';
 
+// Speed in CSS pixels/ms keeps the response similar across touch sampling
+// rates. Leave fine motion and held-button selection at the original scale.
+function trackpadGain(distance, elapsed, width) {
+  if (distance <= 2 || elapsed < 0 || elapsed > 100) return 1;
+  const speed = distance / Math.max(8, elapsed);
+  const fast = Math.min(1, Math.max(0, (speed - 0.25) / 0.95));
+  return 1 + Math.min(0.6, width / 2000) * fast * fast;
+}
+
 // Relative touch input is translated into ordinary canvas mouse events. noVNC
 // retains its normal RFB encoder and transport; no second input queue is used.
 export function createDesktopPointer({ viewport, screen, cursor, controls, changed, chooseScroll }) {
@@ -84,11 +93,12 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
         clientX: rect.left + position.x * factor, clientY: rect.top + position.y * factor }));
     }
   }
-  function move(dx, dy) {
+  function move(dx, dy, elapsed) {
     const layout = measure(), { rect, factor } = layout;
     if (!factor) return;
-    position.x = clamp(position.x + dx / factor, canvas.width);
-    position.y = clamp(position.y + dy / factor, canvas.height);
+    const gain = options.pointerAccel && !dragging ? trackpadGain(Math.hypot(dx, dy), elapsed, rect.width) : 1;
+    position.x = clamp(position.x + dx * gain / factor, canvas.width);
+    position.y = clamp(position.y + dy * gain / factor, canvas.height);
     const bounds = viewport.getBoundingClientRect();
     const x = rect.left + position.x * factor, y = rect.top + position.y * factor;
     const scrollX = x - Math.max(bounds.left + 24, Math.min(bounds.right - 24, x));
@@ -110,15 +120,16 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
     if (type === 'touchstart') {
       if (!locate()) return;
       const point = center(event.touches);
-      if (!gesture) gesture = { start: performance.now(), max: count, count, last: point, distance: 0, cancelled: false };
+      if (!gesture) gesture = { start: performance.now(), lastAt: event.timeStamp, max: count, count, last: point, distance: 0, cancelled: false };
       else { gesture.max = Math.max(gesture.max, count); gesture.count = count; gesture.last = point; }
       canvas.focus({ preventScroll: true }); shown = true; renderCursor(); changed();
     } else if (type === 'touchmove' && gesture && count && !gesture.cancelled) {
       const point = center(event.touches), dx = point.x - gesture.last.x, dy = point.y - gesture.last.y;
-      gesture.distance += Math.hypot(dx, dy); gesture.last = point;
+      const elapsed = event.timeStamp - gesture.lastAt;
+      gesture.distance += Math.hypot(dx, dy); gesture.last = point; gesture.lastAt = event.timeStamp;
       if (gesture.max === 2 && count === 2) {
         if (dragging) reset(); else wheel(-dx, -dy);
-      } else if (gesture.max === 1) move(dx, dy);
+      } else if (gesture.max === 1) move(dx, dy, elapsed);
     } else if (type === 'touchend' && gesture) {
       if (count) { gesture.cancelled = true; return; }
       const finished = gesture; gesture = null;

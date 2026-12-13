@@ -119,3 +119,12 @@ test('workspace layout defaults to sidebar and merges a bounded browser-only top
   assert.equal(stale.value.workspaceLayout, 'sidebar');
   assert.ok(source.text.length <= BROWSER_PREFERENCES_LIMIT);
 });
+
+test('trackpad acceleration is optional and strictly boolean in the bounded preference entry', () => {
+  assert.equal(decodeBrowserPreferences(JSON.stringify({ layout: 2, pointerAccel: 0 })).pointerAccel, true);
+  const source = storage(), preferences = createBrowserPreferences(source);
+  preferences.update({ pointerMode: 'trackpad', pointerAccel: false, terminalWidthMode: 'manual', terminalWheelMode: 'page-keys',
+    terminalHistoryRows: 10000, zoom: 1.9999999999999998, mode: 'terminal' });
+  assert.equal(preferences.persisted, true);
+  assert.equal(createBrowserPreferences(source).value.pointerAccel, false);
+});
