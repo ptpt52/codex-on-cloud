@@ -45,6 +45,9 @@ test('gateway identity headers confer no trust over loopback TCP, a wrong backen
   const wrongHost = await raw({ socketPath: app.tunnelSocket, path: '/readyz', headers: { ...headers, host: new URL(gateway.origin).host } }); assert.equal(wrongHost.status, 403);
   const absent = await raw({ socketPath: app.tunnelSocket, path: '/readyz', headers: { host: new URL(node.backendOrigin).host } }); assert.equal(absent.status, 400);
   const accepted = await raw({ socketPath: app.tunnelSocket, path: '/readyz', headers }); assert.equal(accepted.status, 200); assert.equal(JSON.parse(accepted.text).nodeId, node.id);
+  const chunked = { ...headers, 'transfer-encoding': 'chunked' };
+  assert.equal((await raw({ socketPath: app.tunnelSocket, path: '/readyz', headers: chunked })).status, 200);
+  assert.equal((await raw({ socketPath: app.tunnelSocket, path: '/readyz', headers: { ...chunked, 'x-codex-gateway-secret': 'bad' } })).status, 403);
 });
 
 test('a gateway node can retain a separately allowlisted HTTPS origin without weakening gateway authentication', async t => {

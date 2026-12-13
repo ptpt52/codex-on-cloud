@@ -10,6 +10,17 @@ function bodyStream() {
   const req = new PassThrough(); req.headers = { 'content-type': 'application/json' }; return req;
 }
 
+test('empty Tunnel requests share the bounded reader and release it on cancellation or timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bodies = createJSONBodies({ pending: 1 });
+  const slow = bodyStream(), timed = assert.rejects(bodies.requireEmpty(slow), { status: 408 });
+  await assert.rejects(bodies.read(bodyStream()), { status: 429 });
+  t.mock.timers.tick(1000); await timed; slow.destroy();
+  const pending = bodyStream(), canceled = assert.rejects(bodies.requireEmpty(pending), { status: 503 });
+  bodies.close(); await canceled; pending.destroy();
+  await assert.rejects(bodies.requireEmpty(bodyStream()), { status: 503 });
+});
+
 test('JSON body slots release on every termination and trickled data does not extend the deadline', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const bodies = createJSONBodies({ pending: 1, timeoutMs: 100 }), separate = createJSONBodies({ pending: 1 });

@@ -334,7 +334,13 @@ export async function createPanel(config) {
     if (config.nodeId) res.setHeader('x-codex-node-id', config.nodeId);
     gatewayIdentity(req);
     if (!hostAllowed(req)) throw new HttpError(400, '访问域名未配置，请检查 PUBLIC_ORIGIN / ALLOWED_HOSTS');
-    if (['GET', 'HEAD'].includes(req.method) && hasRequestBody(req)) throw new HttpError(400, '此请求方法不接受正文');
+    if (['GET', 'HEAD'].includes(req.method) && hasRequestBody(req)) {
+      // The private proxy can frame an empty request as chunked. Wait for
+      // its terminator before dispatch, even when the headers arrived first.
+      if (!tunnelRequests.has(req) || req.headers['transfer-encoding']?.toLowerCase() !== 'chunked' ||
+          req.headers['content-length'] !== undefined || req.headers.trailer !== undefined) throw new HttpError(400, '此请求方法不接受正文');
+      await jsonBodies.requireEmpty(req);
+    }
     if (config.secureCookies && tunnelRequests.has(req) && visitorScheme(req.headers['cf-visitor']) === 'http') {
       const target = new URL(req.url, config.origin);
       target.protocol = 'https:';

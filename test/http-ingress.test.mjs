@@ -29,6 +29,41 @@ async function ingress(t, kind, options = {}) {
   return { app, address, request };
 }
 
+test('only the private Tunnel accepts empty chunked GET/HEAD after the terminating chunk', { timeout: 5000 }, async t => {
+  const headers = { 'transfer-encoding': 'chunked' };
+  const tcp = await ingress(t, 'tcp');
+  assert.equal((await tcp.request('/healthz', { headers }).response).status, 400);
+  const { app, request, address } = await ingress(t, 'tunnel');
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 }); t.after(() => agent.destroy());
+  for (const method of ['GET', 'HEAD']) {
+    const response = await request('/', { method, headers, agent }).response;
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.connection, 'keep-alive');
+    if (method === 'HEAD') assert.ok(response.reused);
+  }
+  assert.equal((await request('/api/me', { headers }).response).status, 401);
+  await app.login();
+  assert.equal((await request('/api/me', { headers: { ...headers, cookie: app.cookie } }).response).status, 200);
+  assert.equal((await request('/healthz', { headers: { 'transfer-encoding': 'gzip, chunked' } }).response).status, 400);
+
+  const raw = async (ending, expected) => {
+    const socket = net.createConnection(address);
+    t.after(() => socket.destroy());
+    await once(socket, 'connect');
+    const response = once(socket, 'data');
+    socket.write('GET /healthz HTTP/1.1\r\nHost: ' + new URL(app.config.origin).host + '\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n');
+    if (ending) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(socket.bytesRead, 0, 'must wait for the terminating chunk');
+      socket.write(ending);
+    }
+    assert.ok((await response)[0].toString().startsWith('HTTP/1.1 ' + expected + ' '));
+  };
+  await raw('0\r\n\r\n', 200);
+  await raw('0\r\nX-Extra: x\r\n\r\n', 400);
+  await raw('', 408);
+});
+
 test('a socket error while an authenticated WebSocket upgrade is pending only closes that socket', async t => {
   const app = await fixture({ seamless: true }); t.after(() => app.close());
   await app.login(); await app.claim();
