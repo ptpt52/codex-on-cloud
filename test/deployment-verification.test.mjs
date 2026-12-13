@@ -141,14 +141,18 @@ test('failure reports distinguish safe HTTP and network causes without copying r
   assert.equal(network.checks.find(check => check.id === 'entry').reason, 'ETIMEDOUT'); assert(!JSON.stringify(network).includes(secret));
 });
 
-async function artifacts(root, entry, { build = '0.9.0+abcdef0', badHash = false, incomplete = false } = {}) {
-  const dir = join(root, 'data/forward-client'); await mkdir(dir, { recursive: true });
+async function artifacts(root, entry, { build = '0.9.0+abcdef0', badHash = false, incomplete = false, generation } = {}) {
+  const base = join(root, 'data/forward-client');
+  const dir = generation ? join(base, 'releases', generation) : base;
+  await mkdir(dir, { recursive: true });
   const bytes = Buffer.from('isolated mock helper'), files = [];
   for (const [arch, name] of Object.entries(FORWARD_FILES)) {
     await writeFile(join(dir, name), bytes, { mode: 0o600 });
     files.push({ arch, name, size: bytes.length, sha256: badHash ? '0'.repeat(64) : createHash('sha256').update(bytes).digest('hex'), build });
   }
-  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ version: 1, server: entry.replace(/\/$/, ''), files: incomplete ? files.slice(0, 3) : files }), { mode: 0o600 });
+  const server = new URL(entry).pathname === '/' ? new URL(entry).origin : entry;
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify({ version: generation ? 2 : 1, generation, server, files: incomplete ? files.slice(0, 3) : files }), { mode: 0o600 });
+  if (generation) await writeFile(join(base, 'current.json'), JSON.stringify({ version: 1, generation }), { mode: 0o600 });
   return files;
 }
 
@@ -164,6 +168,23 @@ test('helpers require all four bounded artifacts, the final entry, exact local h
   await artifacts(root, 'https://old.example.test/'); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
   await artifacts(root, c.entry, { badHash: true }); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
   await artifacts(root, c.entry, { incomplete: true }); report = await verifyDeployment({ forward: true }, deps); assert.equal(status(report, 'forward-artifacts'), 'fail');
+});
+
+test('helper verification binds every download link to the exact generation hashed on disk', async t => {
+  const generation = 'b'.repeat(32), query = '?generation=' + generation;
+  for (const current of [undefined, generation]) {
+    const root = await temporary(t), c = config(root, { entry: 'https://desk.example.test/node/work/' });
+    const files = await artifacts(root, c.entry, { generation: current });
+    const expected = current ? query : '';
+    for (const suffix of ['', query, '?generation=' + 'a'.repeat(32), query + '&extra=1']) {
+      const downloads = files.map((file, i) => ({ ...file, href: '/node/work/api/forward/download/' + file.arch + (i === 2 ? suffix : expected) }));
+      const calls = [], report = await verifyDeployment({ forward: true, login: true }, dependencies(c, calls, { '/node/work/api/forward': json({ downloads }) }));
+      assert.equal(status(report, 'forward-artifacts'), 'pass');
+      assert.equal(status(report, 'forward-publication'), suffix === expected ? 'pass' : 'fail');
+      assert.equal(status(report, 'logout'), 'pass');
+      assert.ok(!calls.some(call => call.url.includes('/download/')));
+    }
+  }
 });
 
 test('authenticated helper publication rejects wrong paths or versions and logs out after a failed check', async t => {

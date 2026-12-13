@@ -173,7 +173,7 @@ export async function verifyLocalArtifacts(config, revision) {
     const bytes = await artifactRead(join(snapshot.location, FORWARD_FILES[item.arch]), ARTIFACT_LIMITS.file);
     if (bytes.length !== item.size || createHash('sha256').update(bytes).digest('hex') !== item.sha256) throw failure('helper_hash');
   }
-  return snapshot.files.map(({ arch, size, sha256, build }) => ({ arch, size, sha256, build }));
+  return snapshot.files.map(({ arch, size, sha256, build }) => ({ arch, size, sha256, build, generation: snapshot.generation }));
 }
 
 export async function verifyDeployment(options = {}, dependencies = {}) {
@@ -306,8 +306,11 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
         if (!Array.isArray(value.downloads) || value.downloads.length !== 4) throw Error('downloads');
         const seen = new Set();
         for (const item of value.downloads) {
-          const expected = helpers.find(file => file.arch === item.arch), target = new URL(item.href, config.entry);
-          if (!expected || seen.has(item.arch) || ['size', 'sha256', 'build'].some(key => expected[key] !== item[key]) || target.origin !== origin || target.username || target.password || target.hash || target.pathname !== new URL('api/forward/download/' + item.arch, config.entry).pathname || target.search && !/^\?generation=[a-f0-9]{32}$/.test(target.search)) throw Error('publication');
+          const expected = helpers.find(file => file.arch === item.arch);
+          if (!expected || seen.has(item.arch) || ['size', 'sha256', 'build'].some(key => expected[key] !== item[key])) throw Error('publication');
+          const target = new URL('api/forward/download/' + expected.arch, config.entry);
+          if (expected.generation) target.searchParams.set('generation', expected.generation);
+          if (typeof item.href !== 'string' || new URL(item.href, config.entry).href !== target.href) throw Error('publication');
           seen.add(item.arch);
         }
         return true;

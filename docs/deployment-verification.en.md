@@ -51,7 +51,7 @@ For private CAs, a node uses its saved `SELFHOST_CA_FILE`. To specify a trusted 
 | UI | `/ui-version` matches the UI revision generated from the checkout | Admin subpath is reachable |
 | Optional login | Node admin login, workspace mode and logout | Center admin login and logout |
 | Backend revision (with `--login`) | Panel, management and file services, plus execution service in desktop mode | Center service |
-| Forwarding helpers | All four packages exist, share a build and use the final entry. Each local SHA256 matches. With login, checks all four download paths and their metadata at the real entry. | Verified on each node |
+| Forwarding helpers | All four packages exist, share a build and use the final entry. Each local SHA256 matches. With login, checks all four download paths and their metadata at the real entry. Each link's `generation` must match the release verified locally. Legacy manifests without a generation require links without query parameters. | Verified on each node |
 
 Plain HTTP is allowed only on loopback. For an HTTPS deployment the verifier tests the actual HTTPS entry. A self-hosted node uses its full `/node/<slug>/` path. A Cloudflare gateway checks its current global default node. If that is another machine, verification reports an identity mismatch and leaves routing alone. When Access or an admin network allowlist blocks the request, run verification from an allowed environment.
 
