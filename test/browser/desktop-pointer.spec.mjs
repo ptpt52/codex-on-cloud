@@ -118,6 +118,12 @@ test('relative touch moves without clicking and supports left, right and explici
     expect(pointers.every(value => value.buttons === 0)).toBe(true);
     const moved = pointers.at(-1), scale = (await frame.locator('#screen canvas').boundingBox()).width / 1600;
     expect(moved.x).toBeGreaterThan(800 + 20 / scale);
+    // The transform must anchor the cursor centre to the final RFB coordinates.
+    await expect.poll(async () => {
+      const icon = await frame.locator('#touch-cursor').boundingBox(), canvas = await frame.locator('#screen canvas').boundingBox();
+      return Math.max(Math.abs(icon.x + icon.width / 2 - canvas.x - pointers.at(-1).x * scale),
+        Math.abs(icon.y + icon.height / 2 - canvas.y - pointers.at(-1).y * scale));
+    }).toBeLessThan(2);
     await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
     await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect.poll(() => pointers.filter(value => value.buttons === 1).length).toBe(1);

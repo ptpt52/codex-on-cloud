@@ -7,13 +7,16 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
   let canvas, ready = false, options = { pointerMode: 'touch', scrollTarget: 'viewport', pan: false, blocked: true };
   let position, geometry = '', gesture = null, dragging = false, shown = false;
   const available = () => ready && canvas?.isConnected && !options.pan && !options.blocked && !document.hidden && navigator.onLine;
-  const scale = () => canvas?.width ? canvas.getBoundingClientRect().width / canvas.width : 0;
+  // A geometry snapshot is valid for one synchronous gesture step only.
+  function measure() {
+    const rect = canvas?.getBoundingClientRect();
+    return { rect, factor: canvas?.width ? rect.width / canvas.width : 0 };
+  }
   const clamp = (value, maximum) => Math.max(0, Math.min(maximum - 1, value));
-  function locate(reveal = false) {
-    const factor = scale();
+  function locate(reveal = false, { rect, factor } = measure(), bounds) {
     if (!factor) return false;
     if (!position || reveal) {
-      const rect = canvas.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+      bounds ||= viewport.getBoundingClientRect();
       const middleX = clamp((bounds.left + bounds.width / 2 - rect.left) / factor, canvas.width);
       const middleY = clamp((bounds.top + bounds.height / 2 - rect.top) / factor, canvas.height);
       if (!position) position = { x: middleX, y: middleY };
@@ -25,13 +28,13 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
     }
     return true;
   }
-  function renderCursor() {
+  function renderCursor(layout, bounds) {
     cursor.hidden = !available() || options.pointerMode !== 'trackpad' || !shown || !position;
     if (cursor.hidden) return;
-    if (!dragging) locate(true);
-    const rect = canvas.getBoundingClientRect(), factor = scale();
-    cursor.style.left = `${rect.left + position.x * factor}px`;
-    cursor.style.top = `${rect.top + position.y * factor}px`;
+    layout ||= measure();
+    if (!dragging) locate(true, layout, bounds);
+    const { rect, factor } = layout;
+    cursor.style.transform = `translate(${rect.left + position.x * factor}px, ${rect.top + position.y * factor}px) translate(-50%, -50%)`;
   }
   function render() {
     controls.hidden = !available();
@@ -43,9 +46,9 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
     $('pointer-scroll').setAttribute('aria-label', options.scrollTarget === 'remote' ? '滚动目标：远程程序，点击切换到整张桌面画面' : '滚动目标：整张桌面画面，点击切换到远程程序');
     renderCursor();
   }
-  function mouse(type, buttons = 0, button = 0) {
-    if (!canvas?.isConnected || !locate()) return;
-    const rect = canvas.getBoundingClientRect(), factor = scale();
+  function mouse(type, buttons = 0, button = 0, layout = measure()) {
+    if (!canvas?.isConnected || !locate(false, layout)) return;
+    const { rect, factor } = layout;
     canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, buttons, button,
       clientX: rect.left + position.x * factor, clientY: rect.top + position.y * factor }));
     // Our touch sequence owns capture. noVNC's mouse proxy must not obscure
@@ -73,19 +76,29 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
   function wheel(dx, dy) {
     if (options.scrollTarget === 'viewport') {
       viewport.scrollLeft += dx; viewport.scrollTop += dy;
-    } else if (available() && locate()) {
-      const rect = canvas.getBoundingClientRect(), factor = scale();
+    } else if (available()) {
+      const layout = measure();
+      if (!locate(false, layout)) return;
+      const { rect, factor } = layout;
       canvas.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: dx, deltaY: dy,
         clientX: rect.left + position.x * factor, clientY: rect.top + position.y * factor }));
     }
   }
-  function follow() {
-    const bounds = viewport.getBoundingClientRect(), rect = canvas.getBoundingClientRect(), factor = scale();
+  function move(dx, dy) {
+    const layout = measure(), { rect, factor } = layout;
+    if (!factor) return;
+    position.x = clamp(position.x + dx / factor, canvas.width);
+    position.y = clamp(position.y + dy / factor, canvas.height);
+    const bounds = viewport.getBoundingClientRect();
     const x = rect.left + position.x * factor, y = rect.top + position.y * factor;
-    if (x < bounds.left + 24) viewport.scrollLeft -= bounds.left + 24 - x;
-    if (x > bounds.right - 24) viewport.scrollLeft += x - bounds.right + 24;
-    if (y < bounds.top + 24) viewport.scrollTop -= bounds.top + 24 - y;
-    if (y > bounds.bottom - 68) viewport.scrollTop += y - bounds.bottom + 68;
+    const scrollX = x - Math.max(bounds.left + 24, Math.min(bounds.right - 24, x));
+    const scrollY = y - Math.max(bounds.top + 24, Math.min(bounds.bottom - 68, y));
+    if (scrollX) viewport.scrollLeft += scrollX;
+    if (scrollY) viewport.scrollTop += scrollY;
+    // The browser can clamp scrolling. Use the actual new canvas origin.
+    const current = scrollX || scrollY ? measure() : layout;
+    mouse('mousemove', dragging ? 1 : 0, 0, current);
+    renderCursor(current, bounds);
   }
   const center = touches => ({ x: [...touches].reduce((sum, touch) => sum + touch.clientX, 0) / touches.length,
     y: [...touches].reduce((sum, touch) => sum + touch.clientY, 0) / touches.length });
@@ -105,13 +118,7 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
       gesture.distance += Math.hypot(dx, dy); gesture.last = point;
       if (gesture.max === 2 && count === 2) {
         if (dragging) reset(); else wheel(-dx, -dy);
-      } else if (gesture.max === 1) {
-        const factor = scale();
-        if (!factor) return;
-        position.x = clamp(position.x + dx / factor, canvas.width);
-        position.y = clamp(position.y + dy / factor, canvas.height);
-        follow(); mouse('mousemove', dragging ? 1 : 0); renderCursor();
-      }
+      } else if (gesture.max === 1) move(dx, dy);
     } else if (type === 'touchend' && gesture) {
       if (count) { gesture.cancelled = true; return; }
       const finished = gesture; gesture = null;
@@ -129,7 +136,7 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
   $('pointer-scroll').addEventListener('click', () => {
     reset(); chooseScroll(options.scrollTarget === 'viewport' ? 'remote' : 'viewport');
   });
-  viewport.addEventListener('scroll', renderCursor);
+  viewport.addEventListener('scroll', () => renderCursor());
   screen.addEventListener('mousemove', event => { if (event.isTrusted && shown) { shown = false; renderCursor(); } }, true);
   window.addEventListener('blur', reset);
   window.addEventListener('pagehide', reset);
