@@ -18,6 +18,30 @@ async function eventually(probe, message) {
   assert.fail(message);
 }
 
+for (const mode of ['terminal', 'desktop']) test(`${mode} health retries a failed or empty Codex version probe without restarting the manager`, async t => {
+  let now = Date.now(); t.mock.method(Date, 'now', () => now);
+  const runtime = await mkdtemp(join(tmpdir(), 'codex-health-version-'));
+  t.after(() => rm(runtime, { recursive: true, force: true }));
+  const version = join(runtime, 'codex'), calls = join(runtime, 'calls');
+  const stub = script => writeFile(version, '#!/bin/sh\n[ "$1" = --version ] || exit 2\necho probe >> "$HOME/calls"\n' + script + '\n', { mode: 0o700 });
+  for (const command of ['tmux', 'xdotool']) await writeFile(join(runtime, command), '#!/bin/sh\necho codex-host\n', { mode: 0o700 });
+  await stub('exit 1');
+  const probe = hostHealth({ mode, root: runtime, runtime, workspace: runtime, transfer: runtime, display: ':199', env: { PATH: runtime, HOME: runtime } });
+  assert.equal((await probe()).ready, true);
+  await stub('echo "  "');
+  now += 59999; assert.equal((await probe()).version, '');
+  assert.equal(await readFile(calls, 'utf8'), 'probe\n');
+  now++; assert.equal((await probe()).version, '');
+  await stub('echo codex-test-version');
+  now += 60000;
+  for (const result of await Promise.all([probe(), probe()])) {
+    assert.equal(result.ready, true);
+    assert.equal(result.version, 'codex-test-version');
+  }
+  now += 60000; assert.equal((await probe()).version, 'codex-test-version');
+  assert.equal(await readFile(calls, 'utf8'), 'probe\n'.repeat(3));
+});
+
 test('desktop shell exit preserves the private server for an explicit reopen, even without a browser', { timeout: 20000 }, async t => {
   const runtime = await mkdtemp(join(tmpdir(), 'codex-desktop-exit-'));
   const config = { mode: 'desktop', root: source, runtime, workspace: runtime, transfer: runtime, display: ':199',
