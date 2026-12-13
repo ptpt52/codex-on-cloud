@@ -179,11 +179,13 @@ for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure re
   const bytes = Buffer.alloc(512 * 1024, 97);
   app.files.set('priority.bin', bytes);
   try {
-    // Keep the viewer on one path. A relay-to-RTC promotion between samples
-    // would deliberately break the sustained-pressure interval.
-    await page.route('**/api/' + mode + '/rtc', route => route.fulfill({ status: 503, json: { error: 'fixture relay' } }));
+    // WebKit can let a viewer offer reach the server despite page.route.
+    // Pin only the viewer to WebSocket. File traffic still uses real RTC.
+    let viewerOffers = 0;
+    app.panel.server.on('request', req => { if (req.url === '/api/' + mode + '/rtc') viewerOffers++; });
     await page.addInitScript(mode => {
       if (window !== parent) {
+        Object.defineProperty(window, 'RTCPeerConnection', { value: undefined, configurable: true });
         const descriptor = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount');
         Object.defineProperty(WebSocket.prototype, 'bufferedAmount', { ...descriptor, get() {
           return parent.busyStream && new URL(this.url).pathname === '/session/connect' ? 32768 : descriptor.get.call(this);
@@ -221,6 +223,7 @@ for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure re
     await page.locator('#password').fill(app.config.password);
     await page.locator('#login-button').click();
     await expect(page.locator('#connection-status')).toContainText(mode === 'desktop' ? '桌面在线' : '终端在线');
+    expect(await page.locator('#desktop-frame').evaluate(frame => !!frame.contentWindow.RTCPeerConnection)).toBe(false);
     await page.locator('#files-button').click();
     await expect(page.locator('#file-transport')).toHaveText(/^文件内容：WebRTC /, { timeout: 15000 });
     const downloading = page.waitForEvent('download', { timeout: 16000 });
@@ -228,6 +231,7 @@ for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure re
     const stream = await (await downloading).createReadStream(), parts = [];
     for await (const chunk of stream) parts.push(chunk);
     expect(hash(Buffer.concat(parts))).toBe(hash(bytes));
+    expect(viewerOffers).toBe(0);
     expect(await page.evaluate(() => window.pressureAcks)).toBeGreaterThan(0);
     expect(app.received.filter(r => r.url === '/files/priority.bin' && r.method === 'GET')).toHaveLength(1);
     expect(app.inputCalls).toEqual([]);
