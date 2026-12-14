@@ -36,23 +36,30 @@ async function load() {
     const response = await fetch('/api/public/nodes', { credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal });
     if (!response.ok) throw Error();
     const value = await response.json();
+    if (controller !== pending) return;
+    controller.signal.throwIfAborted();
     if (!Array.isArray(value.nodes) || !value.nodes.every(node =>
       node && typeof node.name === 'string' && node.name.length <= 80 && /^\/node\/[a-z0-9-]{1,48}\/$/.test(node.path) && ['desktop', 'terminal'].includes(node.mode))) throw Error();
-    if (stopped) return;
     render(value.nodes); status.className = 'muted'; status.textContent = '每 15 秒自动更新，也可手动刷新。';
   } catch {
-    if (stopped || controller.signal.reason === 'pagehide') return;
+    if (controller !== pending) return;
     // Do not leave stale nodes labelled online after a failed refresh.
     render([]); count.hidden = true; empty.hidden = true;
     status.className = 'error'; status.textContent = '节点列表暂不可用，请稍后刷新重试。';
   } finally {
-    clearTimeout(timeout); pending = null; refresh.disabled = false; section.setAttribute('aria-busy', 'false');
-    if (!stopped && !document.hidden) timer = setTimeout(load, controller.signal.reason === 'pagehide' ? 0 : 15000);
+    clearTimeout(timeout);
+    if (controller === pending) {
+      pending = null; refresh.disabled = false; section.setAttribute('aria-busy', 'false');
+      if (!stopped && !document.hidden) timer = setTimeout(load, 15000);
+    }
   }
 }
 
 refresh.addEventListener('click', load);
 document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) void load(); });
-window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); pending?.abort('pagehide'); });
+window.addEventListener('pagehide', () => {
+  // A completed response may still resume after a cached return despite abort().
+  stopped = true; clearTimeout(timer); pending?.abort(); pending = null;
+});
 window.addEventListener('pageshow', () => { stopped = false; void load(); });
 void load();

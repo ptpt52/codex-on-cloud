@@ -140,7 +140,7 @@ async function holdAdminResponse(page, path, method = 'POST', status) {
     const original = window.fetch.bind(window);
     window.fetch = async (url, options = {}) => {
       const response = await original(url, options);
-      if (url !== path || options.method !== method || window.adminResponseHeld) return response;
+      if (url !== path || (options.method ?? 'GET') !== method || window.adminResponseHeld) return response;
       const value = await response.json();
       await new Promise(resolve => { window.releaseAdminResponse = resolve; window.adminResponseHeld = true; });
       return { status: status ?? response.status, ok: status === undefined ? response.ok : status < 400,
@@ -455,4 +455,29 @@ test('returning to the admin login preserves a partial password and a pending ma
     await expect(page.locator('#center-view')).toBeVisible();
     expect(logins).toBe(1);
   } finally { release(); await h.close(); }
+});
+
+test('the public homepage refreshes on cached return without waiting for a retired node list', async ({ page }) => {
+  const h = await adminFixture();
+  let name = 'original';
+  try {
+    await page.route('**/api/public/nodes', route => route.fulfill({ json: { nodes: [{ name, path: '/node/' + name + '/', mode: 'terminal' }] } }));
+    await page.goto(h.origin);
+    const node = page.locator('#node-list strong');
+    await expect(node).toHaveText('original');
+    await expect(page.locator('#refresh-nodes')).toBeEnabled();
+    await holdAdminResponse(page, '/api/public/nodes', 'GET');
+    name = 'retired';
+    await page.locator('#refresh-nodes').click();
+    await page.waitForFunction(() => window.adminResponseHeld);
+    name = 'current';
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await expect(node).toHaveText('current', { timeout: 3000 });
+    await releaseAdminResponse(page);
+    await expect(node).toHaveText('current');
+    await expect(page.locator('#refresh-nodes')).toBeEnabled();
+  } finally { await h.close(); }
 });
