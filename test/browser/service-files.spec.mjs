@@ -193,21 +193,29 @@ for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure re
         return;
       }
       localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
-      window.busyStream = false; window.pressureVotes = 0; window.pressureAcks = 0;
+      window.busyStream = false; window.pressureAcks = 0;
       const { addEventListener: listen, send } = RTCDataChannel.prototype;
-      // Hold at most the first receive window until two real heartbeat samples.
+      // The receiving page filters votes closer than 350 ms and forgets
+      // isolated votes after 4 s. WebKit can deliver queued frame messages
+      // together even though the originating heartbeats were well spaced.
+      let firstVote, releasing = false, released = false;
       const held = [];
       addEventListener('message', event => {
         if (!window.busyStream || event.origin !== location.origin || event.data?.type !== 'codex-file-pressure') return;
-        if (++window.pressureVotes === 2) {
-          window.busyStream = false;
-          setTimeout(() => { for (const run of held.splice(0)) run(); }, 0);
-        }
+        if (event.source !== document.getElementById('desktop-frame').contentWindow || releasing) return;
+        const now = performance.now();
+        if (firstVote === undefined || now - firstVote >= 4000) firstVote = now;
+        if (now - firstVote < 400) return;
+        releasing = true;
+        setTimeout(() => {
+          window.busyStream = false; released = true;
+          for (const run of held.splice(0)) run();
+        }, 0);
       });
       RTCDataChannel.prototype.addEventListener = function(type, listener, options) {
         if (type !== 'message' || this.label !== 'codex-files') return listen.call(this, type, listener, options);
         listen.call(this, type, event => {
-          if (typeof event.data !== 'string' && window.pressureVotes < 2) {
+          if (typeof event.data !== 'string' && !released) {
             window.busyStream = true;
             if (held.length >= 16) throw Error('receive window exceeded');
             held.push(() => listener.call(this, event));
@@ -215,7 +223,10 @@ for (const mode of ['desktop', 'terminal']) test(`foreground ${mode} pressure re
         }, options);
       };
       RTCDataChannel.prototype.send = function(value) {
-        if (this.label === 'codex-files' && typeof value === 'string' && JSON.parse(value).pressure === 1) window.pressureAcks++;
+        if (this.label === 'codex-files' && typeof value === 'string') {
+          const packet = JSON.parse(value);
+          if (packet.type === 'ack' && [1, 2].includes(packet.pressure)) window.pressureAcks++;
+        }
         return send.call(this, value);
       };
     }, mode);
