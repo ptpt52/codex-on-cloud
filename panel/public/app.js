@@ -944,6 +944,14 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
     if (response.status !== 200 || data.ok !== true || !unchanged &&
         (!validAccess(data.access) || !data.access.full || data.access.requiresUnlock || data.access.role !== 'admin')) throw invalidResponse();
   }
+  if (path === '/api/security/temporary-account' || path === '/api/security/screen-lock') {
+    const temporary = path.endsWith('/temporary-account'), saved = temporary ? data.temporary : data.screen;
+    if (response.status !== 200 || !validAccess(data.access) || saved?.enabled !== body.enabled ||
+        data.access.screenLockEnabled !== data.screen?.enabled ||
+        (temporary && body.enabled && (saved.username !== body.username || saved.active !== true || !Number.isSafeInteger(saved.expires)))) {
+      throw invalidResponse();
+    }
+  }
   if (path === '/api/security/lock' && (response.status !== 200 || data.ok !== true || !validAccess(data.access) ||
       data.access.full || !data.access.requiresUnlock || !data.access.screenLockEnabled)) throw invalidResponse();
   if (path === '/api/logout' && (response.status !== 200 || data.ok !== true)) throw Error('退出未确认，请刷新页面核对登录状态。');

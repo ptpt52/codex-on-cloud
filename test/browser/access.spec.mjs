@@ -331,3 +331,25 @@ test('renewing temporary access clears manual sharing text with the old expirati
     await expect(page.locator('#temporary-copy')).toBeDisabled();
   } finally { await app.close(); }
 });
+
+test('a mismatched temporary account reply cannot offer the submitted password for another user', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let writes = 0;
+  try {
+    await openAccessSettings(page, app);
+    await page.route('**/api/security/temporary-account', async route => {
+      writes++;
+      const response = await route.fetch(), json = await response.json();
+      json.temporary.username = 'other';
+      await route.fulfill({ response, json });
+    });
+    await submitVisitor(page);
+    await expect(page.locator('#temporary-account-form')).toHaveAttribute('aria-busy', 'false');
+    expect(await page.locator('#temporary-copy').isEnabled()).toBe(false);
+    await expect(page.locator('#access-status')).toContainText('结果未知');
+    await page.locator('#access-retry').click();
+    await expect(page.locator('#temporary-username')).toHaveValue('visitor');
+    await expect(page.locator('#temporary-save')).toBeEnabled();
+    await expect(page.locator('#temporary-copy')).toBeDisabled();
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});
