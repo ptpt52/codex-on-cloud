@@ -147,3 +147,34 @@ test('rejected node login returns to the password for a keyboard retry', async (
     await expect(page.locator('#workspace-view')).toBeVisible();
   } finally { await app.close(); }
 });
+
+test('incomplete session responses keep login visible and never trigger a claim', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' }); let claims = 0, logins = 0;
+  try {
+    page.on('request', request => {
+      if (request.url().endsWith('/api/desktop/claim')) claims++;
+      if (request.url().endsWith('/api/login')) logins++;
+    });
+    await page.route('**/api/me', route => route.fulfill({ json: {} }));
+    await page.goto(app.config.origin);
+    await expect(page.locator('#login-error')).toContainText('响应不完整');
+    await expect(page.locator('#workspace-view')).toBeHidden();
+    expect(claims).toBe(0); expect(logins).toBe(0);
+    await page.unroute('**/api/me');
+
+    await page.route('**/api/login', async route => {
+      const response = await route.fetch(), json = await response.json();
+      delete json.access;
+      await route.fulfill({ response, json });
+    });
+    await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
+    await expect(page.locator('#login-button')).toBeEnabled();
+    await expect(page.locator('#login-error')).toContainText('响应不完整');
+    await expect(page.locator('#login-view')).toBeVisible();
+    expect(claims).toBe(0); expect(logins).toBe(1); expect(app.terminalConnections).toBe(0);
+
+    await page.reload();
+    await expect(page.locator('#connection-status')).toContainText('终端在线');
+    expect(claims).toBe(1); expect(logins).toBe(1); expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

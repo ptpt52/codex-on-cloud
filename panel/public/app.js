@@ -924,6 +924,10 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
     if (['file_busy', 'file_exists'].includes(data.fileCode)) error.fileCode = data.fileCode;
     throw error;
   }
+  if ((path === '/api/login' || path === '/api/me') && (response.status !== 200 ||
+      !['desktop', 'terminal'].includes(data.mode) || typeof data.username !== 'string' || !data.username ||
+      typeof data.csrf !== 'string' || !/^[a-f0-9]{48}$/.test(data.csrf) || !['admin', 'temporary'].includes(data.access?.role) ||
+      ['full', 'screenLockEnabled', 'requiresUnlock', 'canClaim', 'canManageHelpers', 'canViewHelperKeys'].some(key => typeof data.access[key] !== 'boolean'))) throw invalidResponse();
   if (path === '/api/logout' && (response.status !== 200 || data.ok !== true)) throw Error('退出未确认，请刷新页面核对登录状态。');
   if (path === '/api/state' && !signal?.aborted) panelRoute = 'https';
   return data;
@@ -1300,7 +1304,7 @@ async function showWorkspace(user) {
   maxTerminals = DEFAULT_TERMINAL_LIMIT;
   loggedIn = true; csrf = user.csrf; fastConnectEnabled = user.fastConnect === true; streamProtocolEnabled = user.streamProtocol === 1; modeStandbyEnabled = user.modeStandby === 1;
   rtcConfig = undefined; cacheRTC(user);
-  if (user.access) permissions = { ...permissions, ...user.access };
+  permissions = user.access;
   terminalOnly = user.mode === 'terminal';
   if (terminalOnly) displayPreferences.mode = 'terminal';
   renderDisplayControls();
@@ -2228,7 +2232,7 @@ for (const id of ['export-drafts', 'export-leave-drafts']) $(id).addEventListene
 {
   const signal = AbortSignal.timeout(8000);
   try { await showWorkspace(await api('/api/me', { signal })); }
-  catch (error) { showLogin(signal.aborted ? '读取登录状态超时，请检查网络后手动连接。' : accessExpired ? error.message : ''); }
+  catch (error) { showLogin(signal.aborted ? '读取登录状态超时，请检查网络后手动连接。' : accessExpired || error.code === 'invalid_response' ? error.message : ''); }
 }
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register(entryPath('/sw.js')).catch(() => {});
 
