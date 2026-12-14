@@ -433,3 +433,26 @@ test('a clipboard result from a closed authorization cannot confirm the next one
     await expect(page.locator('#copy-state')).toContainText('已复制');
   } finally { await h.close(); }
 });
+
+test('returning to the admin login preserves a partial password and a pending manual login', async ({ page }) => {
+  const h = await adminFixture(); let release, logins = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const foreground = async () => {
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.locator('#refresh')).toBeEnabled();
+  };
+  try {
+    await page.goto(h.origin + '/admin/');
+    const password = page.locator('#password'), submit = page.locator('#login-form button[type=submit]');
+    await password.fill('partial');
+    await foreground();
+    expect(await password.evaluate(input => input.value.length)).toBe(7);
+    await page.route('**/admin/api/login', async route => { logins++; await gate; await route.continue(); });
+    await password.fill('center_password_very_long_123'); await submit.click();
+    await expect.poll(() => logins).toBe(1);
+    await foreground(); await expect(submit).toBeDisabled();
+    release();
+    await expect(page.locator('#center-view')).toBeVisible();
+    expect(logins).toBe(1);
+  } finally { release(); await h.close(); }
+});

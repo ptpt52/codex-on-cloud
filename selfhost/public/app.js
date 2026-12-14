@@ -266,7 +266,11 @@ document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
   for (const more of document.querySelectorAll('.node-more[open]')) { more.open = false; more.querySelector('summary').focus(); }
 });
-document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!suspended && !document.hidden && !modalOpen() && !writing) void load(); });
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(timer);
+  // A foreground 401 must not clear an unfinished or in-flight login.
+  if (!suspended && !document.hidden && $('login-view').hidden && !modalOpen() && !writing) void load();
+});
 // Cached documents must not retain one-time secrets or accept old callbacks.
 // Returning only reads authorization and committed state; writes are never replayed.
 window.addEventListener('pagehide', () => { suspended = true; endSession(); view('state-view'); });
