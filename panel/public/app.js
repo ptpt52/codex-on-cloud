@@ -2007,7 +2007,7 @@ async function settingsAction(path, body) {
     }
     $('confirm-desktop-restart').checked = false;
     stopSettingsPolling();
-    await loadDesktopSettings(true);
+    await loadDesktopSettings(path !== '/api/desktop/terminal-display');
     if (live) settingsActionStatus = '分辨率已立即应用，当前任务保留，无需重启。';
     else if (!result.job) settingsActionStatus = '服务器分辨率已保存，需显式应用。';
   } catch (error) {

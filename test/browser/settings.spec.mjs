@@ -276,3 +276,21 @@ for (const committed of [false, true]) test(`uncertain settings saves retain man
     expect(app.managementStats.restarts).toBe(0); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('terminal window actions preserve unsaved resolution edits', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    await page.locator('#desktop-width').fill('1920');
+    await page.locator('#desktop-height').fill('1080');
+    for (const button of ['maximize-terminal', 'restore-terminal']) {
+      await page.locator('#' + button).click();
+      await expect(page.locator('#desktop-settings-status')).toHaveText('终端显示已更新');
+      await expect(page.locator('#' + button)).toBeEnabled();
+      expect(await page.locator('#desktop-width').inputValue()).toBe('1920');
+      expect(await page.locator('#desktop-height').inputValue()).toBe('1080');
+      await expect(page.locator('#save-desktop-settings')).toBeEnabled();
+    }
+    expect(app.managementStats).toMatchObject({ saves: 0, restarts: 0, maximizes: 1, restores: 1 });
+  } finally { await app.close(); }
+});
