@@ -293,3 +293,21 @@ test('confirming a rule change performs one reconciliation and discarding a draf
     expect(await page.evaluate(() => window.reads)).toBe(before + 1);
   } finally { await app.close(); }
 });
+
+test('paused mappings without direct metrics still produce a redacted diagnostics report', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await page.route('**/api/forward/agents', async route => {
+      const response = await route.fetch(), data = await response.json();
+      for (const rule of data.agents[0].rules) rule.mapping = { state: 'starting', directConnections: 0, connections: 0 };
+      await route.fulfill({ response, json: data });
+    });
+    await login(page, app); await open(page); await add(page, '未上线规则');
+    await expect(page.locator('#forward-agent-rules')).toContainText('新连接暂停');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } }));
+    await page.locator('#forward-diagnostics-copy').click();
+    const report = await page.locator('#forward-diagnostics-text').inputValue();
+    expect(report).toContain('新连接 暂停');
+    expect(report).not.toContain('未上线规则');
+  } finally { await app.close(); }
+});

@@ -463,7 +463,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     const lines = ['Codex Cloud 助手诊断 v2', '地址、端口、网卡名、串口路径、规则名称、标识和 key 均已省略。'];
     for (const agent of agents) {
       lines.push(`${agent.name}：${!statusKnown ? '控制状态未确认' : agent.online ? '控制在线' : '控制离线'}；规则 ${agent.rules.length}`);
-      for (const [i, r] of agent.rules.entries()) lines.push(`规则 ${i + 1}：${states[r.state] || '未知'}；${r.mapping?.state === 'active' ? r.mapping.direct.available ? '新连接 直连' : '新连接 中转' : '新连接 暂停'}；已有直连 ${number(r.mapping?.directConnections)} / 总连接 ${number(r.mapping?.connections)}；RTT ms ${number(r.mapping?.direct.rttMs)}`);
+      for (const [i, r] of agent.rules.entries()) lines.push(`规则 ${i + 1}：${states[r.state] || '未知'}；${r.mapping?.state === 'active' ? r.mapping.direct.available ? '新连接 直连' : '新连接 中转' : '新连接 暂停'}；已有直连 ${number(r.mapping?.directConnections)} / 总连接 ${number(r.mapping?.connections)}；RTT ms ${number(r.mapping?.direct?.rttMs)}`);
     }
     return lines.join('\n').slice(0, 24000);
   }
