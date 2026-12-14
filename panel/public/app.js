@@ -56,6 +56,8 @@ let controlsState = { available: false, maintenance: false, inputBusy: false };
 let clipboardUI;
 let panelState = 'connecting', desktopReady = null, accessExpired = false, nodeMismatch = false;
 let diagnosticsController = null, diagnosticsTimer;
+const initialDiagnostics = ['diag-tunnel', 'diag-families', 'diag-recovery', 'diag-services', 'diag-files',
+  'diag-note', 'connection-refresh-state', 'direct-probe-status'].map(id => [id, $(id).textContent]);
 const relayLatency = createRoundTrip();
 let browserStorage;
 try { browserStorage = localStorage; } catch {}
@@ -1147,6 +1149,7 @@ function showLogin(message = '') {
   stopPolling();
   stopFrame();
   stopDiagnostics();
+  for (const [id, text] of initialDiagnostics) $(id).textContent = text;
   resetDesktopSettings();
   $('login-error').textContent = message;
   $('login-refresh-button').hidden = !accessExpired;

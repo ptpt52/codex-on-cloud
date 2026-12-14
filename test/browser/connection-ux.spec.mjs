@@ -198,3 +198,28 @@ test('diagnostics that arrive after the deadline cannot mark the node as updated
     expect(app.vncConnections).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a new login cannot display diagnostics collected in the previous session', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  try {
+    await open(page, app);
+    const status = page.locator('#connection-refresh-state'), files = page.locator('#diag-files');
+    await expect(status).toContainText('节点状态更新于');
+    await expect(files).toContainText('接口正常');
+    await page.locator('#close-connection').click();
+    await page.locator('#logout-button').click(); await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    await page.route('**/api/diagnostics', async route => { await gate; await route.continue(); });
+    await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await page.locator('#connection-button').click();
+    await expect(page.locator('#refresh-connection')).toBeDisabled();
+    expect(await status.textContent()).not.toContain('节点状态更新于');
+    expect(await files.textContent()).not.toContain('接口正常');
+    expect(await page.locator('#diag-tunnel').textContent()).not.toContain('已连接');
+    release(); await expect(status).toContainText('节点状态更新于');
+    await expect(files).toContainText('接口正常');
+  } finally { release(); await app.close(); }
+});
