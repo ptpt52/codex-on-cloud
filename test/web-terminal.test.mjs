@@ -279,3 +279,25 @@ test('a helper cannot change a styled snapshot into another format while a read 
     alternate: false, truncated: false, styled: false, ok: true }) + '\n'); await closed;
   assert.equal(records.some(value => value.type === 'history'), false); assert.deepEqual(app.terminalInputs, []);
 });
+
+test('paste markers alone never send empty PTY writes or replace an explicit Enter', async t => {
+  const app = await fixture(); t.after(() => app.close());
+  await app.login(); await app.claim();
+  const { ws, records } = await connected(app); t.after(() => ws.terminate());
+  await until(() => records.some(item => item.type === 'ready'));
+  const markers = '\x1b[200~\x1b[201~';
+  app.clipboardText.clipboard = markers;
+  for (const command of [
+    { id: 1, action: 'paste', text: markers, bracketed: false },
+    { id: 2, action: 'key', key: 'Ctrl+Shift+V', bracketed: true },
+  ]) {
+    ws.send(JSON.stringify({ type: 'control', ...command }));
+    await until(() => records.some(item => item.id === command.id));
+    assert.equal(records.find(item => item.id === command.id).outcome, 'rejected');
+  }
+  assert.deepEqual(app.terminalInputs, []);
+  ws.send(JSON.stringify({ type: 'control', id: 3, action: 'key', key: 'Enter' }));
+  await until(() => records.some(item => item.id === 3));
+  assert.deepEqual(app.terminalInputs.map(item => item.text), ['\r']);
+  assert.equal(app.terminalConnections, 1);
+});

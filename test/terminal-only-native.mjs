@@ -149,7 +149,14 @@ try {
       ws.send(JSON.stringify({ type: 'resize', id: 1, cols: 100, rows: 30, viewport: true })); return result;
     }
     const first = await attach(initial);
-    first.ws.send(JSON.stringify({ type: 'input', id: 2, data: "export TERMINAL_LIFETIME=preserved; printf '\\n\\x45XPORT-READY-%s\\n' \"$DBUS_SESSION_BUS_ADDRESS\"\r" }));
+    let paste;
+    const onResult = bytes => { const record = JSON.parse(bytes); if (record.type === 'result' && record.id === 2) paste = record; };
+    first.ws.on('message', onResult);
+    first.ws.send(JSON.stringify({ type: 'control', id: 2, action: 'paste', text: '\x1b[200~\x1b[201~', bracketed: false }));
+    await until(() => paste, 'empty paste must be rejected without detaching the PTY');
+    first.ws.off('message', onResult);
+    assert.equal(paste.outcome, 'rejected');
+    first.ws.send(JSON.stringify({ type: 'input', id: 3, data: "export TERMINAL_LIFETIME=preserved; printf '\\n\\x45XPORT-READY-%s\\n' \"$DBUS_SESSION_BUS_ADDRESS\"\r" }));
     await until(() => first.output.includes('EXPORT-READY-unix:path=/user-shell-bus'), 'shell input or user bus environment missing').catch(error=>{throw Error(error.message+': '+JSON.stringify(first.output.slice(-4096)));}); first.ws.terminate();
     const created = await api('/api/terminals', { action: 'create', name: '隔离辅助终端', view: 'terminal' }); assert.equal(created.created, 'aux1');
     for (let number = 2; number <= 7; number++) {
