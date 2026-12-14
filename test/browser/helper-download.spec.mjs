@@ -145,3 +145,21 @@ test('a lost direct completion never retries over HTTPS or replaces the working 
     expect(app.inputCalls).toEqual([]); expect(app.managementStats.restarts).toBe(0);
   } finally { await item.close(); }
 });
+
+test('reopening helpers waits for a current policy and download catalog before offering actions', async ({ page }) => {
+  const h = await published({ webrtc: false });
+  try {
+    await login(page, h.app);
+    await page.locator('#forward-close').click();
+    await page.route('**/api/forward', route => route.fulfill({ status: 503, json: { error: '无法读取当前策略' } }));
+    await page.locator('#forward-button').click();
+    await expect(page.locator('#forward-status')).toContainText('无法读取当前策略');
+    await page.locator('#forward-rule-add').click();
+    await expect(page.locator('#forward-create')).toBeDisabled();
+    await expect(page.locator('.forward-download')).toHaveCount(0);
+    await page.unroute('**/api/forward');
+    await expect(page.locator('#forward-create')).toBeEnabled({ timeout: 8000 });
+    await expect(page.locator('.forward-download')).toHaveCount(4);
+    await expect(page.locator('#forward-status')).toHaveText('');
+  } finally { await h.close(); }
+});

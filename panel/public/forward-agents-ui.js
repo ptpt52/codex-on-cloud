@@ -194,7 +194,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     $('forward-local-label').textContent = reverse ? '节点主机监听端口' : '助手电脑监听端口';
     $('forward-target-label').textContent = reverse ? '目标 IP（助手侧）' : '目标 IP（节点侧）';
     $('forward-target-note').textContent = serial ? '在节点主机连接监听端口，访问该助手电脑上的串口；客户端接入后才打开串口。' : reverse ? '在节点主机连接监听端口，访问助手电脑可达的目标 IP。目标填写 127.0.0.1 时指助手电脑自身。' : '在助手电脑连接监听端口，访问节点主机可达的目标 IP。目标填写 127.0.0.1 时指节点主机自身。';
-    $('forward-port-policy').textContent = policy?.allPorts ? 'TCP 目标端口：允许所有非管理端口。' : 'TCP 目标端口：' + (policy?.ports?.join('、') || '已禁用；串口不受此限制。');
+    $('forward-port-policy').textContent = !policy ? '等待节点确认端口策略，暂不能保存。' : policy.allPorts ? 'TCP 目标端口：允许所有非管理端口。' : 'TCP 目标端口：' + (policy?.ports?.join('、') || '已禁用；串口不受此限制。');
     $('forward-port-policy').hidden = serial || !!policy?.allPorts;
     // Keep the action stable while helper status changes asynchronously.
     // WebKit cancels a pressed button's click when its text node is replaced;
@@ -300,7 +300,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   form.addEventListener('change', renderDirection);
   form.addEventListener('invalid', event => { if ($('forward-rule-advanced').contains(event.target)) $('forward-rule-advanced').open = true; }, true);
   form.addEventListener('submit', async event => {
-    event.preventDefault(); if (!edit || !live() || busy()) return;
+    event.preventDefault(); if (!edit || !live() || busy() || !policy) return;
     if (edit.rule && currentRule(edit.rule.id)?.revision !== edit.rule.revision) { update(); return; }
     const reverse = $('forward-direction').value === 'reverse', serial = reverse && $('forward-protocol').value === 'serial';
     let config = { localPort: Number($('forward-local').value), protocol: $('forward-protocol').value };
@@ -423,7 +423,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   function reset() {
     generation++; statusKnown = false; reading?.abort(); pending?.abort(); reading = pending = null; clearKey();
     closeConfirm(); if (editor.open) editor.close(); edit = null;
-    agents = []; selectedId = ''; rowsAgent = ''; rows.clear(); $('forward-agent-rules').replaceChildren(); $('forward-agent-inventory-body').replaceChildren(); inventorySignature = '';
+    policy = null; agents = []; selectedId = ''; rowsAgent = ''; rows.clear(); $('forward-agent-rules').replaceChildren(); $('forward-agent-inventory-body').replaceChildren(); inventorySignature = '';
     $('forward-agent-connection').textContent = ''; $('forward-agent-network').textContent = ''; message(''); $('forward-diagnostics').hidden = true; $('forward-diagnostics-text').value = '';
     if (layoutFrame) cancelAnimationFrame(layoutFrame); layoutFrame = 0;
   }

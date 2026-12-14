@@ -107,7 +107,7 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
       if (epoch !== generation || !dialog.open || !allowed()) return;
       if (data.managedHelpersProtocol !== 2) throw Error('助手管理版本不匹配，请更新节点和网页');
       downloads = (data.downloads || []).filter(file => Object.hasOwn(FORWARD_CLIENTS, file.arch)).slice(0, 4); renderDownloads();
-      agentsUI.policy(data);
+      agentsUI.policy(data); $('forward-status').textContent = '';
     } catch (error) { if (epoch === generation && !request.signal.aborted) $('forward-status').textContent = error.message; }
     finally {
       await status;
@@ -115,14 +115,19 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
       if (epoch === generation && allowed() && dialog.open && !document.hidden) timer = setTimeout(load, 3000);
     }
   }
-  function reset() { cancel(); cancelDownload(); agentsUI.reset(); if (dialog.open) dialog.close(); }
+  function reset() {
+    cancel(); cancelDownload(); agentsUI.reset();
+    if (downloads.length) { downloads = []; renderDownloads(); }
+    if (dialog.open) dialog.close();
+  }
   $('forward-button').addEventListener('click', () => {
-    cancel(); $('forward-status').textContent = ''; update(); if (!allowed()) return;
+    if (dialog.open) return;
+    reset(); $('forward-status').textContent = ''; update(); if (!allowed()) return;
     $('forward-download-section').open = !(capabilities().manageDevices || capabilities().viewHelperKeys);
     dialog.showModal(); $('forward-mac-help').open = platform.os === 'darwin'; prepareDownloads(); downloadStatus(); detectPlatform(); void load();
   });
   $('forward-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { cancel(); cancelDownload(); agentsUI.reset(); });
+  dialog.addEventListener('close', () => { if (!dialog.open) reset(); });
   $('forward-refresh').addEventListener('click', () => { $('forward-status').textContent = ''; void load(); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { cancel(); cancelDownload(); agentsUI.suspend(); }
