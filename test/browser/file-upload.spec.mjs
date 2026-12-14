@@ -266,3 +266,28 @@ test('a late directory action cannot close a reopened file browser', async ({ pa
     expect(app.managementStats.folderOpens).toBe(1);
   } finally { release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('refresh retires a removed file path even if clipboard permission resolves later', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  app.files.set('gone.txt', Buffer.from('old')); app.files.set('keep.txt', Buffer.from('kept'));
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: () => new Promise((_resolve, reject) => { window.denyCopy = () => reject(Error('denied')); }),
+  } }));
+  try {
+    await open(page, app);
+    const copy = name => page.getByRole('button', { name: '复制 ' + name + ' 的服务器路径' });
+    await copy('gone.txt').click();
+    app.files.delete('gone.txt');
+    await page.locator('#refresh-files').click();
+    await expect(copy('gone.txt')).toHaveCount(0);
+    await expect(copy('keep.txt')).toHaveAttribute('aria-disabled', 'false', { timeout: 1500 });
+    await page.evaluate(() => window.denyCopy());
+    await expect(page.locator('#file-path-preview')).toHaveValue('');
+    await copy('keep.txt').click(); await page.evaluate(() => window.denyCopy());
+    await expect(page.locator('#file-path-preview')).toHaveValue(/keep\.txt$/);
+    app.files.delete('keep.txt'); await page.locator('#refresh-files').click();
+    await expect(copy('keep.txt')).toHaveCount(0);
+    await expect(page.locator('#file-path-fallback')).toBeHidden();
+    await expect(page.locator('#file-path-preview')).toHaveValue('');
+  } finally { await app.close(); }
+});

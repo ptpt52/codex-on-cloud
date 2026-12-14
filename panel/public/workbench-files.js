@@ -8,7 +8,7 @@ import { nodeLink } from './node-scope.js';
 
 // One transfer or deletion, one directory read, two expiring download URLs. No replay.
 export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink, startService, canInsert, canOpenDirectory, insertDraft, openDirectory, trace, changed = () => {} }) {
-  let fileTransfer, fileDeletion, deleteSupported = false, filePathCopyBusy = false, dialogGeneration = 0, disposed = false;
+  let fileTransfer, fileDeletion, deleteSupported = false, filePathCopy, dialogGeneration = 0, disposed = false;
   const listeners = [];
   const listen = (element, type, handler) => { element.addEventListener(type, handler); listeners.push(() => element.removeEventListener(type, handler)); };
   function sizeLabel(size) { return size >= 1048576 ? `${(size / 1048576).toFixed(1)} MiB` : `${Math.ceil(size / 1024)} KiB`; }
@@ -39,7 +39,11 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   listen(queryField, 'keydown', event => {
     if (event.key === 'Escape' && queryField.value && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); clearFilter(); }
   });
+  function clearPathCopy() {
+    filePathCopy = undefined; $('file-path-preview').value = ''; $('file-path-fallback').hidden = true;
+  }
   function renderFiles(files) {
+    if (filePathCopy && !files.some(file => file.name === filePathCopy.name)) clearPathCopy();
     $('file-list').replaceChildren();
     if (!files.length) {
       const empty = document.createElement('p'); empty.className = 'empty-files'; empty.textContent = '还没有中转文件。上传文件，或在节点主机中把文件放进上方共享目录。'; $('file-list').append(empty);
@@ -93,7 +97,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     const insertable = readable && canInsert();
     for (const button of $('file-list').querySelectorAll('[data-file-copy]')) {
       button.disabled = !readable || button.closest('.file-row').dataset.unavailable === 'true';
-      button.setAttribute('aria-disabled', String(button.disabled || filePathCopyBusy));
+      button.setAttribute('aria-disabled', String(button.disabled || !!filePathCopy?.busy));
     }
     for (const button of $('file-list').querySelectorAll('[data-file-insert]')) { button.hidden = view.temporary; button.disabled = !insertable || button.closest('.file-row').dataset.unavailable === 'true'; }
     for (const button of $('file-list').querySelectorAll('[data-file-delete]')) {
@@ -109,20 +113,23 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     for (const link of $('file-list').querySelectorAll('a')) link.setAttribute('aria-disabled', String(!readable || busy || link.closest('.file-row').dataset.unavailable === 'true'));
   }
   async function copyFilePath(name) {
-    if (filePathCopyBusy || !state().loggedIn || state().accessExpired || !$('files-dialog').open) return;
+    if (filePathCopy?.busy || !state().loggedIn || state().accessExpired || !$('files-dialog').open) return;
     let path; try { path = transferFilePath(state().directory, name); } catch (error) { return toast(error.message, true); }
-    const generation = state().generation, previewGeneration = dialogGeneration;
-    filePathCopyBusy = true; $('file-path-fallback').hidden = true; renderFileControls();
+    clearPathCopy();
+    const generation = state().generation, attempt = filePathCopy = { name, busy: true };
+    const current = () => filePathCopy === attempt && generation === state().generation &&
+      state().loggedIn && !state().accessExpired && $('files-dialog').open;
+    renderFileControls();
     try {
       if (!navigator.clipboard?.writeText) throw Error('clipboard unavailable');
       await navigator.clipboard.writeText(path);
-      if (generation === state().generation && previewGeneration === dialogGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) $('file-list-status').textContent = '已复制服务器完整路径。';
+      if (current()) $('file-list-status').textContent = '已复制服务器完整路径。';
     } catch {
-      if (generation === state().generation && previewGeneration === dialogGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) {
+      if (current()) {
         $('file-path-preview').value = path; $('file-path-fallback').hidden = false;
         $('file-path-preview').focus({ preventScroll: true }); $('file-path-preview').select();
       }
-    } finally { if (previewGeneration === dialogGeneration) { filePathCopyBusy = false; renderFileControls(); } }
+    } finally { if (filePathCopy === attempt) { attempt.busy = false; renderFileControls(); } }
   }
   function insertFilePath(name) {
     if (!canInsert() || !$('files-dialog').open) return;
@@ -152,7 +159,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   listen($('files-button'), 'click', () => void action($('files-button'), async () => { startService(); $('files-dialog').showModal(); await loadFiles(); }));
   listen($('close-files'), 'click', () => $('files-dialog').close());
   listen($('files-dialog'), 'close', clearFilter);
-  listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); dialogGeneration++; filePathCopyBusy = false; fileListReader.cancel(); $('file-path-preview').value = ''; $('file-path-fallback').hidden = true; $('upload-zone').classList.remove('drag-over'); });
+  listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); dialogGeneration++; clearPathCopy(); fileListReader.cancel(); $('upload-zone').classList.remove('drag-over'); });
   listen($('upload-zone'), 'click', () => { if (!$('upload-zone').disabled) $('upload-input').click(); });
   const refresh = $('refresh-files');
   listen(refresh, 'click', async () => {
@@ -350,10 +357,10 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   });
 
   function reset(reason = 'closed') {
-    dialogGeneration++; filePathCopyBusy = false;
+    dialogGeneration++; clearPathCopy();
     const transfer = fileTransfer; fileTransfer = undefined; transfer?.controller.abort(reason); changed();
     cancelDeletion(); uploadPrompt.cancel(); fileListReader.cancel(); clearFileURLs(); fileProgress.clear();
-    $('upload-input').value = ''; $('file-path-preview').value = ''; $('file-path-fallback').hidden = true;
+    $('upload-input').value = '';
     if (reason !== 'page-hidden') {
       deleteSupported = false;
       $('upload-status').textContent = '';
