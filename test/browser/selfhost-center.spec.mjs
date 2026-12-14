@@ -140,7 +140,7 @@ async function holdAdminResponse(page, path, method = 'POST', status) {
     const original = window.fetch.bind(window);
     window.fetch = async (url, options = {}) => {
       const response = await original(url, options);
-      if (url !== path || options.method !== method) return response;
+      if (url !== path || options.method !== method || window.adminResponseHeld) return response;
       const value = await response.json();
       await new Promise(resolve => { window.releaseAdminResponse = resolve; window.adminResponseHeld = true; });
       return { status: status ?? response.status, ok: status === undefined ? response.ok : status < 400,
@@ -390,5 +390,22 @@ test('public homepage accepts and displays more than sixty-four online nodes', a
     await page.goto(h.origin); await expect(page.locator('#node-list .home-node')).toHaveCount(66); await expect(page.locator('#node-count')).toHaveText('66 个在线');
     await expect(page.locator('#home-empty')).toBeHidden();
     await loginAdmin(page, h.origin); await expect(page.locator('.summary')).toContainText('节点数量不限');
+  } finally { await h.close(); }
+});
+
+test('a refresh started before creation cannot hide a committed node or replace the post-write read', async ({ page }) => {
+  const h = await adminFixture();
+  try {
+    await loginAdmin(page, h.origin);
+    await holdAdminResponse(page, '/admin/api/overview', 'GET');
+    await page.locator('#refresh').click();
+    await page.waitForFunction(() => window.adminResponseHeld);
+    await page.locator('#new-key').click();
+    await page.locator('#key-name').fill('新节点'); await page.locator('#key-slug').fill('fresh-after-write');
+    await page.locator('#create-key').click();
+    await expect(page.locator('#secret-dialog')).toBeVisible();
+    await releaseAdminResponse(page);
+    await expect(page.locator('#key-list')).toContainText('/node/fresh-after-write/');
+    expect((await h.center.registry.list()).length).toBe(1);
   } finally { await h.close(); }
 });

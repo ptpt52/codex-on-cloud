@@ -34,8 +34,12 @@ function schedule() {
   clearTimeout(timer);
   if (!suspended && !$('center-view').hidden && !document.hidden && !modalOpen() && !writing) timer = setTimeout(() => void load(), 5000);
 }
+function cancelOverview() {
+  controller?.abort(); controller = loading = undefined;
+  $('refresh').disabled = $('retry').disabled = false;
+}
 function endSession() {
-  epoch++; controller?.abort(); controller = loading = undefined; clearTimeout(timer); fresh = writing = false; csrf = ''; keys = []; target = pendingAction = null; rows.clear(); $('key-list').replaceChildren();
+  epoch++; cancelOverview(); clearTimeout(timer); fresh = writing = false; csrf = ''; keys = []; target = pendingAction = null; rows.clear(); $('key-list').replaceChildren();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   clearSecret(); $('password').value = ''; $('login-form').querySelector('button[type="submit"]').disabled = false; view('login-view'); permissions();
 }
@@ -48,11 +52,11 @@ function permissions() {
 async function load() {
   if (suspended) return;
   if (loading) return loading;
-  const current = epoch; controller = new AbortController(); $('refresh').disabled = true; $('retry').disabled = true;
+  const request = controller = new AbortController(); $('refresh').disabled = true; $('retry').disabled = true;
   loading = (async () => {
     try {
-      const value = await api('/api/overview', { signal: controller.signal });
-      if (current !== epoch) return;
+      const value = await api('/api/overview', { signal: request.signal });
+      if (controller !== request) return;
       csrf = value.csrf; revision = value.revision; keys = value.keys; fresh = true;
       $('center-host').textContent = value.host;
       const status = value.status;
@@ -60,12 +64,12 @@ async function load() {
       $('total-count').textContent = '共 ' + status.totalKeys + ' 个'; $('turn-state').textContent = value.turn ? '已配置' : '未配置';
       $('connection-state').textContent = '已更新'; $('connection-state').className = 'status online'; message(); render(); view('center-view');
     } catch (error) {
-      if (current !== epoch) return;
+      if (controller !== request) return;
       fresh = false;
       if (error.status === 401) endSession();
       else if (!$('center-view').hidden) { $('connection-state').textContent = '数据待刷新'; $('connection-state').className = 'status warning'; message('刷新失败：' + error.message + '。当前显示上次数据，请刷新后再管理节点。', true); }
       else { view('state-view'); $('state-title').textContent = '暂时无法加载管理中心'; $('state-message').textContent = error.message + '。请重试或返回节点首页。'; $('retry').hidden = false; }
-    } finally { if (current === epoch) { loading = null; $('refresh').disabled = false; $('retry').disabled = false; permissions(); schedule(); } }
+    } finally { if (controller === request) { controller = loading = null; $('refresh').disabled = false; $('retry').disabled = false; permissions(); schedule(); } }
   })();
   return loading;
 }
@@ -164,6 +168,8 @@ async function mutate(dialog, errorId, action, success) {
   try {
     const value = await action();
     if (current !== epoch) return;
+    // A read begun before this write cannot confirm the committed revision.
+    cancelOverview();
     dialog.close(); await success?.(value);
     if (current === epoch) await load();
   }
@@ -172,7 +178,7 @@ async function mutate(dialog, errorId, action, success) {
     if (error.status === 401) { endSession(); $('login-message').textContent = '登录已过期，请重新登录并核对节点状态。'; }
     else {
       $(errorId).textContent = error.status && error.status < 500 ? error.message : '操作结果未确认：' + error.message + '。请刷新核对列表后再决定，系统不会自动重试此操作。';
-      if (!error.status || error.status >= 500 || error.status === 409) { fresh = false; dialog.querySelector('.reconcile').hidden = false; message('操作结果需要核对，请刷新列表后再管理节点。', true); $('connection-state').textContent = '待核对'; $('connection-state').className = 'status warning'; }
+      if (!error.status || error.status >= 500 || error.status === 409) { cancelOverview(); fresh = false; dialog.querySelector('.reconcile').hidden = false; message('操作结果需要核对，请刷新列表后再管理节点。', true); $('connection-state').textContent = '待核对'; $('connection-state').className = 'status warning'; }
     }
   } finally { if (current === epoch) { writing = false; dialog.querySelectorAll('button').forEach(button => { button.disabled = false; }); permissions(); restoreDialogFocus(dialog); schedule(); } }
 }
@@ -235,7 +241,7 @@ $('login-form').addEventListener('submit', async event => {
 });
 $('logout').addEventListener('click', async () => {
   if (suspended || writing) return; writing = true; clearTimeout(timer); $('logout').disabled = true; permissions();
-  const current = ++epoch; controller?.abort(); controller = loading = undefined;
+  const current = ++epoch; cancelOverview();
   try { await api('/api/logout', { method: 'POST', body: {} }); if (current === epoch) endSession(); }
   catch (error) {
     if (current !== epoch) return;
