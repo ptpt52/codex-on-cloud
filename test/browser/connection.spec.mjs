@@ -84,9 +84,13 @@ test('desktop readiness and an active picture are reported separately', async ({
     await expect(page.locator('#diag-desktop')).toHaveText('未就绪');
     await expect(page.locator('#diag-frame')).toHaveText('已连接');
     await expect(page.locator('#diag-tunnel')).toHaveText('已连接 · 3 条连接');
-    await page.route('**/api/diagnostics', route => route.fulfill({ json: { tunnel: { available: false } } }));
+    await page.route('**/api/diagnostics', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), tunnel: { available: false } } });
+    });
     await page.locator('#refresh-connection').click();
     await expect(page.locator('#diag-tunnel')).toHaveText('诊断不可用');
+    await expect(page.locator('#diag-files')).toContainText('接口正常');
     await expect(page.locator('#diag-families')).toHaveText('—');
     await page.getByRole('button', { name: '关闭连接状态' }).click();
     await page.unroute('**/api/state');
