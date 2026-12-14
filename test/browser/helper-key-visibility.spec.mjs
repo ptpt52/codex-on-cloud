@@ -147,3 +147,22 @@ test('a missing visibility flag cannot appear to revoke guest access to an alrea
     await expect(visible).toBeChecked();
   } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('an unchanged visibility revision cannot confirm revoking access to a shared helper', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    const visibility = page.locator('#forward-agent-temporary-key-visible'), status = page.locator('#forward-agent-status');
+    await visibility.click(); await expect(status).toContainText('临时账号现在可');
+    let writes = 0;
+    await page.route('**/api/forward/agents/visibility', route => {
+      writes++;
+      const { revision, visible } = route.request().postDataJSON();
+      return route.fulfill({ json: { revision, visible } });
+    });
+    await visibility.click();
+    await expect(status).toContainText('响应不完整');
+    await expect(visibility).toBeChecked();
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});

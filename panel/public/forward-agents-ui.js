@@ -214,8 +214,10 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   $('forward-agent-temporary-key-visible').addEventListener('change', async () => {
     const agent = selected(); if (!agent || !live() || !canManage()) return;
     const visible = $('forward-agent-temporary-key-visible').checked;
-    const result = await mutate('visibility', { id: agent.id, revision: agent.visibilityRevision, visible });
-    if (result && typeof result.visible === 'boolean' && Number.isSafeInteger(result.revision) && result.visible === visible) {
+    const revision = agent.visibilityRevision;
+    const expected = visible === agent.temporaryKeyVisible ? revision : revision + 1;
+    const result = await mutate('visibility', { id: agent.id, revision, visible });
+    if (result && Number.isSafeInteger(result.revision) && result.revision === expected && result.visible === visible) {
       agent.temporaryKeyVisible = result.visible; agent.visibilityRevision = result.revision;
       message(visible ? '临时账号现在可查看和复制此助手的 key。' : '已关闭临时账号对此助手 key 的查看权限。');
     } else if (result) message('设置响应不完整，请刷新列表核对；不会自动重试。');
