@@ -3,6 +3,9 @@ import { nodeLink } from './node-scope.js';
 import { rtcRouteKind, rtcRouteLabel } from './rtc-stats.js';
 import { createForwardAgentsUI } from './forward-agents-ui.js';
 
+const validPorts = (ports, minimum = 1) => Array.isArray(ports) && ports.length <= 16 &&
+  ports.every(port => Number.isInteger(port) && port >= minimum && port <= 65535);
+
 export function createForwardUI({ api, allowed, hints = () => ({}), capabilities = () => ({ manageDevices: true }),
   prepareDownloads = () => false, downloadClient = () => null, downloadRoute = () => null, saveDownload }) {
   const $ = id => document.getElementById(id), dialog = $('forward-dialog');
@@ -105,9 +108,15 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
     try {
       const data = await api('/api/forward', { signal: request.signal });
       if (epoch !== generation || !dialog.open || !allowed()) return;
-      if (data.managedHelpersProtocol !== 2) throw Error('助手管理版本不匹配，请更新节点和网页');
+      if (data?.managedHelpersProtocol !== 2) throw Error('助手管理版本不匹配，请更新节点和网页');
+      const { ports, allPorts, reservedPorts } = data;
+      // An ephemeral listener may reserve port 0. TCP target ports start at 1.
+      if (typeof allPorts !== 'boolean' || !validPorts(ports) || (capabilities().manageDevices && !validPorts(reservedPorts, 0))) {
+        agentsUI.policy(null);
+        throw Error('节点端口策略无效，请刷新后再保存规则');
+      }
       downloads = (data.downloads || []).filter(file => Object.hasOwn(FORWARD_CLIENTS, file.arch)).slice(0, 4); renderDownloads();
-      agentsUI.policy(data); $('forward-status').textContent = '';
+      agentsUI.policy({ ports, allPorts, reservedPorts }); $('forward-status').textContent = '';
     } catch (error) { if (epoch === generation && !request.signal.aborted) $('forward-status').textContent = error.message; }
     finally {
       await status;

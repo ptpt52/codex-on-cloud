@@ -205,3 +205,27 @@ test('an incomplete rule acknowledgement keeps the submitted editor open without
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a malformed port policy leaves the rule draft usable and recovers on refresh', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' }), errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  app.config.tunnelMetricsPort = 22001;
+  try {
+    await login(page, app); await open(page);
+    await page.locator('#forward-rule-add').click();
+    await expect(page.locator('#forward-create')).toBeEnabled();
+    await page.locator('#forward-rule-name').fill('手动名称');
+    await page.route('**/api/forward', async route => {
+      const response = await route.fetch(), json = await response.json();
+      json.reservedPorts = {};
+      await route.fulfill({ response, json });
+    });
+    await expect(page.locator('#forward-status')).toContainText('端口策略无效', { timeout: 6500 });
+    await expect(page.locator('#forward-create')).toBeDisabled();
+    await page.unroute('**/api/forward');
+    await expect(page.locator('#forward-create')).toBeEnabled({ timeout: 7000 });
+    await expect(page.locator('#forward-rule-name')).toHaveValue('手动名称');
+    await expect(page.locator('#forward-local')).toHaveValue('22002');
+    expect(errors).toEqual([]);
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});
