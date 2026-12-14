@@ -185,3 +185,23 @@ test('short rule editors keep focused fields clear of the save actions', async (
     await expect(page.locator('#forward-agent-rules article')).toContainText('确认后保存');
   } finally { await app.close(); }
 });
+
+test('an incomplete rule acknowledgement keeps the submitted editor open without repeating the write', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' }); let writes = 0;
+  try {
+    await page.route('**/api/forward/agents/rule', async route => {
+      writes++;
+      const response = await route.fetch();
+      await route.fulfill({ response, json: {} });
+    });
+    await login(page, app); await open(page);
+    await page.locator('#forward-rule-add').click();
+    await page.locator('#forward-rule-name').fill('需要核对');
+    await page.locator('#forward-create').click();
+    await expect(page.locator('#forward-agent-rules')).toContainText('需要核对');
+    await expect(page.locator('#forward-rule-dialog')).toBeVisible();
+    await expect(page.locator('#forward-rule-error')).toContainText('结果未确认');
+    await expect(page.locator('#forward-rule-name')).toHaveValue('需要核对');
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});

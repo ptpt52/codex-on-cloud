@@ -135,7 +135,13 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     const epoch = generation, id = selectedId, request = pending = new AbortController(), timeout = setTimeout(() => request.abort(), 8000); update();
     try {
       const value = await api('/api/forward/agents/' + path, { method: 'POST', body, signal: request.signal });
-      return epoch === generation && selectedId === id && live() ? value : null;
+      if (epoch !== generation || selectedId !== id || !live()) return null;
+      if (path === 'rule' && (typeof value?.id !== 'string' || !/^[a-f0-9]{32}$/.test(value.id) ||
+          (body.id !== undefined && value.id !== body.id) || value.revision !== (body.revision ?? 0) + 1 ||
+          value.name !== body.name || value.enabled !== body.enabled || value.config?.localPort !== body.config.localPort)) {
+        throw Error('规则保存响应不完整');
+      }
+      return value;
     } catch (error) {
       if (epoch === generation && live()) {
         const text = error.outcome === 'rejected' ? error.message : '结果未确认，请刷新列表核对；不会自动重试。'; message(text); if (editor.open) { $('forward-rule-error').textContent = text; $('forward-rule-error').focus(); }
