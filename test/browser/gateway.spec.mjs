@@ -376,3 +376,24 @@ test('revoking a code only clears its own displayed value, even if the list refr
     await expect(page.locator('#codes li').filter({ hasText: '新设备' })).toHaveCount(0);
   } finally { await h.close(); }
 });
+
+test('a lost enrollment acknowledgement refreshes the list once without showing an invalid value or replaying', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  let writes = 0, reads = 0;
+  try {
+    await control(page, h);
+    await page.locator('#enrollment summary').click();
+    await createCode(page, '设备甲');
+    await page.route('**/__nodes/api/codes', async route => {
+      if (route.request().method() === 'GET') { reads++; return route.continue(); }
+      writes++;
+      await route.fetch();
+      await route.fulfill({ json: {} });
+    });
+    await createCode(page, '设备乙');
+    expect(await page.locator('#code-value').evaluate(input => input.value.length)).toBe(0);
+    await expect(page.locator('#new-code')).toBeHidden();
+    await expect(page.locator('#status')).toContainText('创建结果未确认');
+    expect({ writes, reads }).toEqual({ writes: 1, reads: 1 });
+  } finally { await h.close(); }
+});

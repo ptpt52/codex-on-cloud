@@ -192,14 +192,26 @@ $('enrollment').querySelector('summary').addEventListener('click', () => {
   if ($('enrollment').open) enrollmentGeneration++;
 });
 $('enrollment').addEventListener('toggle', () => { const epoch = lifecycle; if ($('enrollment').open && state && current(epoch)) void loadCodes().catch(error => { if (current(epoch)) message(error.message, true); }); else { enrollmentGeneration++; codesController?.abort(); clearCode(); } });
+function validEnrollment(value) {
+  if (!validId(value?.id) || typeof value.code !== 'string' || value.code.length > 1024 || !/^cog1\.[A-Za-z0-9_-]+$/.test(value.code)) return false;
+  try {
+    const data = JSON.parse(atob(value.code.slice(5).replace(/-/g, '+').replace(/_/g, '/')));
+    return data.origin === location.origin && Object.keys(data).length === 2 && typeof data.key === 'string' && /^[a-f0-9]{64}$/.test(data.key);
+  } catch { return false; }
+}
 $('code-form').addEventListener('submit', async event => {
   event.preventDefault(); if (busy || loading || suspended) return; const epoch = lifecycle, enrollment = enrollmentGeneration; busy = true; update();
   try {
-    const value = await api('codes', { method: 'POST', body: { name: $('code-name').value } });
+    let value;
+    try { value = await api('codes', { method: 'POST', body: { name: $('code-name').value } }); }
+    catch (error) { if (error.status < 500) throw error; }
     if (!current(epoch)) return;
-    if (enrollment !== enrollmentGeneration || !$('enrollment').open) {
+    if (!validEnrollment(value)) {
+      clearCode();
+      message('接入码创建结果未确认，请核对列表并撤销不再需要的接入码。不会自动重试。', true);
+    } else if (enrollment !== enrollmentGeneration || !$('enrollment').open) {
       message('接入码已创建，面板关闭后无法再显示该接入码；可在列表中撤销。');
-    } else { displayedCodeId = value.id; $('code-value').value = value.code; $('new-code').hidden = false; }
+    } else { message(''); displayedCodeId = value.id; $('code-value').value = value.code; $('new-code').hidden = false; }
     await loadCodes();
   }
   catch (error) { if (current(epoch)) message(error.message, true); }
