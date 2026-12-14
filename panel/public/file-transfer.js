@@ -81,12 +81,12 @@ export function createFileProgress({ panel, title, meter, detail, cancel }, now 
         phase(text) { if (active !== entry || entry.done) return; entry.phase = text; paint(); },
         progress(loaded, total = size) {
           if (active !== entry || entry.done || !Number.isSafeInteger(loaded) || !Number.isSafeInteger(total) || loaded < entry.loaded || total < loaded || total > (entry.direction === 'download' ? FILE_DOWNLOAD_MAX : FILE_MAX)) return;
-          if (entry.phase) entry.started = now();
+          if (entry.phase && entry.direction === 'download') entry.started = now();
           entry.phase = ''; entry.loaded = loaded; entry.total = total;
           if (now() - entry.painted >= 150 || loaded === total) paint();
           else if (!timer) timer = setTimeout(paint, 150);
         },
-        route(value) { if (active === entry && !entry.done) { entry.route = value; } },
+        route(value) { if (active === entry && !entry.done) { entry.route = value; entry.started = now(); } },
         end(message = '', complete = false) { if (active !== entry) return; entry.done = true; entry.complete = complete; entry.phase = message; paint(); },
       };
     },

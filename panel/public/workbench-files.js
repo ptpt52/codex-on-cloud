@@ -249,7 +249,9 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       const client = serviceLink.files;
       transfer.path = client ? 'direct' : 'https'; changed();
       uploadTrace.start(transfer.path, file.size);
-      progress.route(client ? 'WebRTC' : 'HTTPS'); progress.progress(0, file.size);
+      progress.route(client ? 'WebRTC' : 'HTTPS');
+      if (client) progress.progress(0, file.size);
+      else progress.phase('HTTPS · 正在上传，等待服务器报告进度…');
       const report = (loaded, total, metrics) => { if (current() && !controller.signal.aborted) { progress.progress(loaded, total); uploadTrace.progress(loaded, total, metrics); } };
       let result;
       if (client) result = await client.upload(file, upload, controller.signal, report);

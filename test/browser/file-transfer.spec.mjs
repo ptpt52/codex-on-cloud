@@ -181,3 +181,34 @@ test('an HTTPS upload keeps its actual route label when a file direct channel be
     await expect(page.locator('#file-transport')).toContainText('下次传输可用'); expect(puts).toBe(1); expect(app.files.get('fixed-route.bin').length).toBe(3145728);
   } finally { releaseSignal(); releaseUpload(); await app.close(); }
 });
+
+async function holdUpload(page, progress) {
+  const hold = Promise.withResolvers();
+  let writes = 0;
+  await page.route('**/api/file-progress/*', progress);
+  await page.route('**/api/files/**', async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    writes++; await hold.promise; await route.continue().catch(() => {});
+  });
+  return { release: hold.resolve, writes: () => writes };
+}
+
+test('missing HTTPS progress stays indeterminate until the node reports bytes', async ({ page }) => {
+  const app = await setup(page);
+  let ready = false, reads = 0;
+  const held = await holdUpload(page, route => {
+    reads++;
+    return route.fulfill(ready ? { json: { loaded: 8, total: 16 } } : { status: 404, json: { error: '当前上传进度不存在' } });
+  });
+  try {
+    await page.locator('#upload-input').setInputFiles({ name: 'waiting.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16) });
+    await expect.poll(() => reads).toBeGreaterThan(1);
+    await expect(page.locator('#file-progress-meter')).not.toHaveAttribute('value', /.+/, { timeout: 1200 });
+    await expect(page.locator('#file-progress-detail')).toContainText('等待服务器报告');
+    ready = true;
+    await expect(page.locator('#file-progress-meter')).toHaveAttribute('value', '50');
+    held.release();
+    await expect(page.locator('#upload-status')).toContainText('上传完成');
+    expect(held.writes()).toBe(1);
+  } finally { held.release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});
