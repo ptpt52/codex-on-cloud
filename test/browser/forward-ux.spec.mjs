@@ -229,3 +229,27 @@ test('a malformed port policy leaves the rule draft usable and recovers on refre
     expect(errors).toEqual([]);
   } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('a port policy timeout reports the failure and a fresh read restores saving', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app);
+    await page.clock.install();
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/forward') return original(url, options);
+        window.fetch = original;
+        return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+      };
+    });
+    await open(page);
+    await page.clock.fastForward(8100);
+    await expect(page.locator('#forward-status')).toContainText('超时', { timeout: 1500 });
+    await page.locator('#forward-rule-add').click();
+    await expect(page.locator('#forward-create')).toBeDisabled();
+    await page.clock.fastForward(3100);
+    await expect(page.locator('#forward-create')).toBeEnabled();
+    await expect(page.locator('#forward-status')).toHaveText('');
+  } finally { await app.close(); }
+});

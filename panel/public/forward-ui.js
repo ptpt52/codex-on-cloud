@@ -108,6 +108,7 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
     try {
       const data = await api('/api/forward', { signal: request.signal });
       if (epoch !== generation || !dialog.open || !allowed()) return;
+      request.signal.throwIfAborted();
       if (data?.managedHelpersProtocol !== 2) throw Error('助手管理版本不匹配，请更新节点和网页');
       const { ports, allPorts, reservedPorts } = data;
       // An ephemeral listener may reserve port 0. TCP target ports start at 1.
@@ -117,7 +118,11 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
       }
       downloads = (data.downloads || []).filter(file => Object.hasOwn(FORWARD_CLIENTS, file.arch)).slice(0, 4); renderDownloads();
       agentsUI.policy({ ports, allPorts, reservedPorts }); $('forward-status').textContent = '';
-    } catch (error) { if (epoch === generation && !request.signal.aborted) $('forward-status').textContent = error.message; }
+    } catch (error) {
+      if (epoch === generation && dialog.open && allowed()) {
+        $('forward-status').textContent = request.signal.aborted ? '读取助手下载列表和端口策略超时，请刷新重试。' : error.message;
+      }
+    }
     finally {
       await status;
       clearTimeout(deadline); if (controller === request) controller = null;
