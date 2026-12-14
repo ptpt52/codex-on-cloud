@@ -440,3 +440,32 @@ test('a failed access reload does not advertise the previous temporary account a
     await expect(page.locator('#temporary-copy')).toBeDisabled();
   } finally { await app.close(); }
 });
+
+test('closing access settings retires a pending save before reopening and reading again', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await openAccessSettings(page, app);
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.saveCount = 0;
+      window.fetch = async (url, options) => {
+        if (!String(url).endsWith('/api/security/temporary-account')) return original(url, options);
+        window.saveCount++;
+        const value = await (await original(url, options)).json();
+        return new Promise(resolve => { window.finishSave = () => resolve(Response.json(value)); });
+      };
+    });
+    await submitVisitor(page);
+    await page.waitForFunction(() => window.finishSave !== undefined);
+    await page.locator('#access-close').click();
+    await expect(page.locator('#temporary-password')).toHaveValue('');
+    await page.locator('#access-settings-button').click();
+    await expect(page.locator('#access-dialog')).toBeVisible({ timeout: 1500 });
+    await expect(page.locator('#temporary-current')).toContainText('当前有效');
+    await page.locator('#temporary-username').fill('newdraft');
+    await page.evaluate(() => window.finishSave());
+    await expect(page.locator('#temporary-username')).toHaveValue('newdraft');
+    await expect(page.locator('#temporary-copy')).toBeDisabled();
+    expect(await page.evaluate(() => window.saveCount)).toBe(1);
+  } finally { await app.close(); }
+});

@@ -61,7 +61,12 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     $('temporary-state').textContent = temporary.enabled ? temporary.active ? '当前有效' : '已过期' : '未开启'; $('temporary-state').dataset.active = String(temporary.active);
     $('temporary-current').textContent = value.temporary.enabled ? `${value.temporary.active ? '当前有效' : '已过期'}，截止 ${new Date(value.temporary.expires).toLocaleString()}` : '当前未启用临时账号。';
   }
+  function retireSettings() {
+    controller?.abort(); controller = null; loading = busy = false; savingSection = '';
+    closeConfirmation(); clearPasswords();
+  }
   async function open() {
+    if (!dialog.open && controller) retireSettings(); // close may still be queued
     if (!allowed() || busy || loading) return;
     current = null; loading = true; clearPasswords(); $('access-status').textContent = '正在读取…';
     if (!dialog.open) { retry.hidden = true; dialog.showModal(); }
@@ -107,7 +112,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   $('access-settings-button').addEventListener('click', () => void open());
   retry.addEventListener('click', () => { if (dialog.open && !current) void open(); });
   $('access-close').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { if (dialog.open) return; controller?.abort(); controller = null; loading = false; closeConfirmation(); clearPasswords(); });
+  dialog.addEventListener('close', () => { if (!dialog.open) { retireSettings(); update(); } });
   lockButton.addEventListener('click', async () => {
     if (!allowed() || !lockEnabled() || busy || lockController) return;
     const request = new AbortController();
@@ -138,6 +143,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     busy = true; savingSection = temporary ? 'temporary' : 'screen'; $('access-status').textContent = temporary ? '正在保存临时账号…' : '正在保存屏幕锁…'; update(); const request = new AbortController(); controller = request;
     try {
       const value = await api(path, { method: 'POST', body, signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
+      if (controller !== request || !dialog.open || !allowed()) return;
       clearSharing(); render(value, savingSection); changed(value.access);
       if (dialog.open) { $('access-status').textContent = temporary ? '临时账号设置已保存。' : '屏幕锁设置已保存。'; sharedCredential = temporary && body.enabled && body.password ? { username: value.temporary.username, password: body.password, expires: value.temporary.expires } : null; }
       if (needsUnlock()) { toast('屏幕锁已更新，请输入锁密码继续操作'); unlock(); }
@@ -147,7 +153,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
         else $('access-status').textContent = error.message;
       }
     }
-    finally { busy = false; savingSection = ''; if (controller === request) controller = null; update(); }
+    finally { if (controller === request) { busy = false; savingSection = ''; controller = null; update(); } }
   }
   $('screen-lock-form').addEventListener('submit', event => {
     event.preventDefault();
