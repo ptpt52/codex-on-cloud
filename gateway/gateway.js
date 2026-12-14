@@ -139,8 +139,13 @@ $('accept').addEventListener('click', async () => {
   const action = pending; if (!action || busy || !state || suspended) return; const epoch = lifecycle; closeConfirmation(); busy = true; generation++; stopProbes(); update();
   const operation = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
   try {
-    if (action.kind === 'remove') { await api('nodes/' + action.node.id, { method: 'DELETE', body: { revision: action.revision } }); if (!current(epoch)) return; offset = 0; await load(); if (current(epoch)) message('节点登记已移除，原机器和任务保持。'); }
-    else {
+    if (action.kind === 'remove') {
+      const value = await api('nodes/' + action.node.id, { method: 'DELETE', body: { revision: action.revision } });
+      if (!current(epoch)) return;
+      if (value?.ok !== true || value.revision !== action.revision + 1) throw Error('移除响应未确认');
+      const loaded = await load(false, 0);
+      if (current(epoch)) message(loaded ? '节点登记已移除，原机器和任务保持。' : '节点登记已移除，但列表刷新失败，请手动刷新。', !loaded);
+    } else {
       message('正在检查目标节点并切换…'); const value = await api('switch', { method: 'POST', body: { nodeId: action.node.id, revision: action.revision, operation } });
       if (!current(epoch)) return;
       if (value.ok !== true || value.activeId !== action.node.id || value.operation !== operation) throw Error('切换响应未确认');

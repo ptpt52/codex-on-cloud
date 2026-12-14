@@ -328,3 +328,24 @@ test('a current non-JSON 401 closes the gateway workspace and clears enrollment'
     expect(await page.locator('#code-value').evaluate(input => input.value.length)).toBe(0);
   } finally { await h.close(); }
 });
+
+for (const failure of ['ack', 'refresh']) test('node removal distinguishes a failed ' + failure + ' without replay', async ({ page }) => {
+  const h = await gatewayHTTPFixture(), node = await h.add(1);
+  let deletes = 0;
+  try {
+    await control(page, h);
+    await page.route('**/__nodes/api/nodes/' + node.gatewayEntry.id, route => {
+      deletes++;
+      return failure === 'ack' ? route.fulfill({ json: {} }) : route.continue();
+    });
+    if (failure === 'refresh') await page.route('**/__nodes/api/nodes?offset=0', route => route.fulfill({ status: 503, json: { error: '节点列表暂不可用' } }), { times: 1 });
+    await page.locator('[data-action="remove"]').click();
+    await page.locator('#accept').click();
+    await expect(page.locator('#refresh')).toBeEnabled();
+    expect(await page.locator('#status').textContent()).toContain(failure === 'ack' ? '结果未知' : '列表刷新失败');
+    await page.locator('#refresh').click();
+    await expect(page.locator('#status')).toContainText('列表已刷新');
+    await expect(page.locator('#nodes .node-row')).toHaveCount(failure === 'ack' ? 1 : 0);
+    expect(deletes).toBe(1);
+  } finally { await h.close(); }
+});
