@@ -269,3 +269,33 @@ test('a helper protocol mismatch invalidates the old port policy without losing 
     await expect(page.locator('#forward-rule-name')).toHaveValue('保留此名称');
   } finally { await app.close(); }
 });
+
+for (const dialog of ['editor', 'confirmation']) test('a queued close cannot reset a reopened helper ' + dialog, async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page);
+    await page.locator('#forward-rule-add').click();
+    const name = page.locator('#forward-rule-name');
+    await expect(page.locator('#forward-create')).toBeEnabled();
+    if (dialog === 'confirmation') {
+      await name.fill('需要确认放弃');
+      await page.locator('#forward-rule-cancel').click();
+    }
+    await page.evaluate(dialog => {
+      const click = id => document.getElementById(id).click();
+      if (dialog === 'editor') {
+        click('forward-rule-cancel'); click('forward-rule-add');
+        const input = document.getElementById('forward-rule-name');
+        input.value = '新草稿'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        click('forward-agent-confirm-cancel'); click('forward-rule-cancel');
+      }
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    }, dialog);
+    if (dialog === 'editor') expect(await name.inputValue()).toBe('新草稿');
+    else {
+      await page.locator('#forward-agent-confirm-accept').click();
+      await expect(page.locator('#forward-rule-dialog')).toBeHidden({ timeout: 1600 });
+    }
+  } finally { await app.close(); }
+});

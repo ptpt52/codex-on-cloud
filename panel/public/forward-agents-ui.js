@@ -186,7 +186,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   }
   function closeConfirm() { confirming = null; if (confirmation.open) confirmation.close(); }
   $('forward-agent-confirm-cancel').addEventListener('click', closeConfirm);
-  confirmation.addEventListener('close', () => { confirming = null; });
+  confirmation.addEventListener('close', () => { if (!confirmation.open) confirming = null; });
   confirmation.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target !== $('forward-agent-confirm-accept')) { event.preventDefault(); closeConfirm(); } });
   $('forward-agent-confirm-accept').addEventListener('click', async () => { const action = confirming; closeConfirm(); if (action && live()) { await action(); await refresh(); } });
   $('forward-agent-rekey').addEventListener('click', () => {
@@ -280,7 +280,10 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   $('forward-rule-add').addEventListener('click', () => openEditor());
   $('forward-rule-close').addEventListener('click', () => closeEditor()); $('forward-rule-cancel').addEventListener('click', () => closeEditor());
   editor.addEventListener('cancel', event => { event.preventDefault(); closeEditor(); });
-  editor.addEventListener('close', () => { edit = null; form.reset(); $('forward-rule-error').textContent = ''; });
+  editor.addEventListener('close', () => {
+    if (editor.open) return;
+    edit = null; form.reset(); $('forward-rule-error').textContent = '';
+  });
   $('forward-rule-name').addEventListener('input', () => { if (edit) edit.autoName = false; });
   $('forward-local').addEventListener('input', () => { if (edit) edit.autoPort = false; refreshDraftDefaults(); });
   $('forward-direction').addEventListener('change', () => {
