@@ -230,3 +230,29 @@ test('an inline rename cannot redirect the active terminal through an unrelated 
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a terminal listing completed after its deadline cannot replace the current catalog', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await login(page, app); await manager(page);
+    const refresh = page.locator('#refresh-terminals'), title = page.locator('[data-terminal=main] strong');
+    await expect(refresh).toBeEnabled();
+    const before = await title.textContent();
+    await page.clock.install();
+    await page.evaluate(catalog => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/terminals') return original(url, options);
+        window.fetch = original;
+        catalog.terminals[0].name = '过时名称';
+        return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(Response.json(catalog)), { once: true }));
+      };
+    }, await app.controls.listTerminals());
+    await refresh.click(); await expect(refresh).toBeDisabled();
+    await page.clock.fastForward(6501); await expect(refresh).toBeEnabled();
+    expect(await title.textContent()).toBe(before);
+    await expect(page.locator('#terminals-status')).toContainText('超时');
+    await refresh.click(); await expect(page.locator('#terminals-status')).toContainText('共 1');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

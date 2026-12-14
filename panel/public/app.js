@@ -1563,7 +1563,7 @@ async function terminalRequest(body, { waitForView = false } = {}) {
   const controller = new AbortController(), generation = uiGeneration, expectedFrame = views.active.epoch;
   if (body && terminalMode()) body = { ...body, view: 'terminal' };
   terminalController = controller; terminalBusy = true; terminalFocusBusy = body?.action === 'open' && !terminalMode(); shortcutMenu.close();
-  const timeout = setTimeout(() => controller.abort(), 6500);
+  const timeout = setTimeout(() => controller.abort(new Error(body ? '终端操作超时，请手动刷新' : '读取终端列表超时，请手动刷新')), 6500);
   $('terminals-status').textContent = body ? '正在处理终端操作…' : '正在读取终端列表…'; renderInputControls(); sendDisplayPreferences();
   try {
     if (waitForView) {
@@ -1576,6 +1576,7 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     }
     const result = await api('/api/terminals', { method: body ? 'POST' : 'GET', body, signal: controller.signal });
     if (terminalController !== controller || generation !== uiGeneration || !loggedIn || (body && !owned)) return;
+    controller.signal.throwIfAborted();
     if (body?.action === 'close' && (result.closed !== body.terminalId || result.terminals?.some(item => item.token === body.terminalToken))) {
       throw new Error('结束结果无效，请手动刷新');
     }
