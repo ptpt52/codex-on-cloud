@@ -106,3 +106,28 @@ test('selected terminal metadata crosses encrypted direct control and a lost res
     expect(app.inputCalls).toEqual([{ action: 'key', key: 'Enter', terminalId: 'aux1', terminalToken: '%1:4100' }]); expect(http).toBe(0);
   } finally { release(); await app.close(); }
 });
+
+for (const existing of [true, false]) test(`an unrelated create acknowledgement cannot select a terminal (existing=${existing})`, async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    const name = page.locator('#new-terminal-name'), selected = page.locator('#input-terminal');
+    const initial = await selected.inputValue();
+    let writes = 0;
+    await page.route('**/api/terminals', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      writes++;
+      const catalog = existing ? await app.controls.listTerminals() : await (await route.fetch()).json();
+      const item = catalog.terminals.at(-1);
+      item.name = existing ? '新任务' : '无关名称';
+      await route.fulfill({ json: { ...catalog, opened: item.id, created: item.id } });
+    });
+    await name.fill('新任务'); await page.locator('#create-terminal').click();
+    await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#create-terminal')).toBeEnabled();
+    expect(await page.locator('#terminals-status').textContent()).toContain('结果未知');
+    await expect(name).toHaveValue('新任务'); await expect(selected).toHaveValue(initial);
+    await expect(page.locator('.terminal-row')).toHaveCount(1);
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});

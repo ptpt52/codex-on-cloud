@@ -1580,7 +1580,13 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     if (body?.action === 'open' && (result.opened !== body.terminalId || !result.terminals?.some(item => item.id === body.terminalId && item.token === body.terminalToken && item.supported))) throw new Error('切换结果未确认，请刷新列表核对；不会重复打开。');
     if (body?.action === 'rename' && !result.terminals?.some(item => item.id === body.terminalId && item.token === body.terminalToken && item.name === body.name.trim())) throw new Error('名称保存未确认，请刷新列表核对。');
     const retainConnection = body?.action === 'create' && terminalMode() && views.active.loaded && views.active.terminalSwitchReady;
-    if (body?.action === 'create' && (result.created !== result.opened || body.terminalId !== undefined && result.created !== body.terminalId || !result.terminals?.some(item => item.id === result.created && item.supported))) throw new Error('创建结果未确认，请刷新列表核对，不要重复新建。');
+    if (body?.action === 'create') {
+      const created = result.terminals?.find(item => item.id === result.created);
+      if (result.created !== result.opened || (body.terminalId !== undefined && result.created !== body.terminalId) ||
+          !created?.supported || created.name !== body.name.trim() || terminalCatalog.some(item => item.token === created.token)) {
+        throw new Error('创建结果未确认，请刷新列表核对，不要重复新建。');
+      }
+    }
     // Only the submitted rename should retire its editor. Other drafts are
     // restored by matching both the slot and the terminal token.
     const previousCatalog = !$('terminals-dialog').open ? [] : body?.action === 'rename'
