@@ -47,6 +47,9 @@ function permissions() {
   $('new-key').disabled = suspended || !fresh || writing;
   $('logout').disabled = suspended || writing;
   for (const button of document.querySelectorAll('dialog button[type="submit"]')) button.disabled = suspended || !fresh || writing;
+  for (const field of document.querySelectorAll('dialog form input, dialog form select')) {
+    field.disabled = suspended || !fresh || writing || (field.type === 'datetime-local' && !field.required);
+  }
   for (const button of document.querySelectorAll('[data-manage]')) button.disabled = suspended || !fresh || writing;
 }
 async function load() {

@@ -575,3 +575,28 @@ for (const reissue of [false, true]) test(`a key reply for another node never di
     expect(writes).toBe(1);
   } finally { await h.close(); }
 });
+
+for (const edit of [false, true]) test('freeze submitted authorization fields until the write settles (edit=' + edit + ')', async ({ page }) => {
+  const h = await adminFixture();
+  try {
+    const node = edit && await h.center.registry.createKey({ name: '旧名称', slug: 'edit' });
+    await loginAdmin(page, h.origin);
+    const prefix = edit ? 'edit' : 'key';
+    if (edit) await more(page, node.id, 'edit');
+    else {
+      await page.locator('#new-key').click();
+      await page.locator('#key-slug').fill('example');
+    }
+    await page.locator('#' + prefix + '-name').fill('提交的名称');
+    await holdAdminResponse(page, '/admin/api/keys' + (edit ? '/' + node.id : ''), edit ? 'PATCH' : 'POST', 400);
+    await page.locator('#' + prefix + '-form button[type="submit"]').click();
+    await page.waitForFunction(() => window.adminResponseHeld);
+    const field = page.locator('#' + prefix + '-name'), validity = page.locator(edit ? '#edit-validity' : '#key-never-expires');
+    expect(await field.isDisabled()).toBe(true);
+    await expect(validity).toBeDisabled();
+    await releaseAdminResponse(page);
+    await expect(field).toBeEnabled(); await expect(validity).toBeEnabled();
+    await expect(field).toHaveValue('提交的名称');
+    await expect(page.locator('#' + prefix + '-expiry')).toBeDisabled();
+  } finally { await h.close(); }
+});
