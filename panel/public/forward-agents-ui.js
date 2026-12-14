@@ -55,14 +55,14 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   const $ = id => document.getElementById(id), editor = $('forward-rule-dialog'), confirmation = $('forward-agent-confirm');
   const form = $('forward-form');
   let agents = [], selectedId = '', selectedSlot = 1, generation = 0, reading, pending, keyRequest, keyRevision = 0, policy = null, edit = null, confirming = null;
-  let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, keyCopyAttempt = null;
+  let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, copyAttempt = null;
   const rows = new Map(), tabs = [];
   const live = () => allowed() && visible(), selected = () => agents.find(a => a.id === selectedId);
   let readError = '';
   const message = (text, failedRead = '') => { readError = failedRead; $('forward-agent-status').textContent = text; };
   const currentRule = id => selected()?.rules.find(r => r.id === id);
   const busy = () => !!pending;
-  function clearKey() { keyCopyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = ''; }
+  function clearKey() { copyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = ''; }
   function update() {
     if (!allowed() && permitted || permitted && managing !== !!canManage()) reset();
     permitted = !!allowed(); managing = !!canManage();
@@ -236,8 +236,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   });
   $('forward-agent-key-copy').addEventListener('click', async () => {
     const key = $('forward-agent-key').value, epoch = generation, agentId = selectedId; if (!key || !live()) return;
-    const attempt = keyCopyAttempt = {};
-    const current = () => epoch === generation && agentId === selectedId && keyCopyAttempt === attempt && live() && key === $('forward-agent-key').value;
+    const attempt = copyAttempt = {};
+    const current = () => epoch === generation && agentId === selectedId && copyAttempt === attempt && live() && key === $('forward-agent-key').value;
     try { await navigator.clipboard.writeText(key); if (current()) message('key 已复制。请在对应电脑的助手窗口粘贴。'); }
     catch { if (current()) { $('forward-agent-key').focus(); $('forward-agent-key').select(); message('请手动复制已选中的 key。'); } }
   });
@@ -424,12 +424,12 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
         const copyText = node('textarea', '', 'forward-copy-text'); copyText.hidden = true; copyText.readOnly = true; copyText.rows = 10; copyText.maxLength = FORWARD_PROMPT_LIMIT;
         const copy = button('复制连接信息', async () => {
           const value = currentRule(rule.id); if (!value || !live() || !canManage()) return;
-          const attempt = {}; row.copyAttempt = attempt;
+          const attempt = copyAttempt = {};
           const epoch = generation, agentId = selectedId, reverse = value.config.direction === 'reverse';
           const c = value.config, address = '127.0.0.1:' + c.localPort;
           const command = c.serial ? 'nc 127.0.0.1 ' + c.localPort : c.protocol === 'ssh' ? 'ssh -o HostKeyAlias=codex-cloud-' + value.id + ' -p ' + c.localPort + ' USER@127.0.0.1' : c.protocol === 'telnet' ? 'telnet 127.0.0.1 ' + c.localPort : address;
           const text = reverse ? reverseForwardPrompt(value, selected(), { statusKnown, nodeURL: entryURL('/').href, nodeId: nodeIdentity() }) : `${value.name}\n连接位置：助手电脑（${selected()?.name || '助手'}）\n连接地址：${address}\n目标：节点侧网络 ${endpoint(c)}\n${command}`;
-          const current = () => epoch === generation && agentId === selectedId && rows.get(value.id) === row && row.copyAttempt === attempt && live() && canManage() && currentRule(value.id)?.revision === value.revision;
+          const current = () => epoch === generation && agentId === selectedId && rows.get(value.id) === row && copyAttempt === attempt && live() && canManage() && currentRule(value.id)?.revision === value.revision;
           copyText.value = ''; copyText.hidden = true;
           try { await navigator.clipboard.writeText(text); if (current()) message(reverse ? 'AI 提示词已复制，可直接粘贴给 AI；不含 key 或密码。' : '连接信息已复制，不含 key 或密码。'); }
           catch { if (current()) { row.copyRevision = value.revision; copyText.value = text; copyText.hidden = false; copyText.focus(); copyText.select(); message('剪贴板不可用，请手动复制已选中的' + (reverse ? ' AI 提示词。' : '连接信息。')); } }
@@ -464,9 +464,16 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   }
   $('forward-diagnostics-copy').addEventListener('click', async () => {
     const text = report(), epoch = generation; if (!text) return;
+    const attempt = copyAttempt = {};
+    const current = () => epoch === generation && copyAttempt === attempt && live() && canManage();
     $('forward-diagnostics').hidden = false; $('forward-diagnostics-text').value = text;
-    try { await navigator.clipboard.writeText(text); if (epoch === generation && live()) message('脱敏诊断报告已复制。'); }
-    catch { if (epoch === generation && live()) { $('forward-diagnostics-text').focus(); $('forward-diagnostics-text').select(); } }
+    try { await navigator.clipboard.writeText(text); if (current()) message('脱敏诊断报告已复制。'); }
+    catch {
+      if (current()) {
+        $('forward-diagnostics-text').focus(); $('forward-diagnostics-text').select();
+        message('请手动复制已选中的脱敏诊断报告。');
+      }
+    }
   });
   function suspend() {
     generation++; reading?.abort(); reading = null;

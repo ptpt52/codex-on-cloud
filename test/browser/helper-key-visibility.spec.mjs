@@ -166,3 +166,28 @@ test('an unchanged visibility revision cannot confirm revoking access to a share
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
+
+test('helper clipboard results follow the latest action across diagnostics and key copies', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    await page.evaluate(() => {
+      window.attempts = [];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: () => new Promise((resolve, reject) => window.attempts.push({ resolve, reject })),
+      } });
+    });
+    const report = page.locator('#forward-diagnostics-copy'), key = page.locator('#forward-agent-key-copy');
+    const status = page.locator('#forward-agent-status');
+    await report.click(); await key.click();
+    await page.evaluate(() => window.attempts[1].resolve());
+    await expect(status).toContainText('key 已复制');
+    await page.evaluate(() => window.attempts[0].reject(Error('old denial')));
+    expect(await page.locator('#forward-diagnostics-text').evaluate(n => n === document.activeElement)).toBe(false);
+    await key.click(); await report.click();
+    await page.evaluate(() => window.attempts[3].resolve());
+    await expect(status).toContainText('脱敏诊断报告已复制');
+    await page.evaluate(() => window.attempts[2].resolve());
+    expect(await status.textContent()).toContain('脱敏诊断报告已复制');
+  } finally { await app.close(); }
+});
