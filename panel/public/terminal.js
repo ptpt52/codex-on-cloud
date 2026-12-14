@@ -706,7 +706,9 @@ function resume(replaceConnecting = false) {
   streamClient?.wake();
   if (stopped || document.hidden || !nodeOnline()) return;
   if (socket && ready) health?.wake();
-  else if (socket && replaceConnecting) retire(socket, 0);
+  // Hiding clears the deadline of a suspended handshake. A replacement
+  // attached since then has its own deadline and may still be awaiting ready.
+  else if (socket && replaceConnecting && connectingTimer === undefined) retire(socket, 0);
   else if (candidateController && replaceConnecting && !socket) candidateController.abort();
   else if (!socket) connect();
   probeDelay = 15000; scheduleProbe(1000, true);

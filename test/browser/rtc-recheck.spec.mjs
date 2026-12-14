@@ -214,7 +214,14 @@ for (const mode of ['terminal', 'desktop']) for (const fault of ['lost reply', '
 });
 
 for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offline', 'visibility-pulse', 'pagehide']) test(`legacy ${mode} retains a committed recheck under ${hint} or closes it on explicit exit`, async ({ page }) => {
-  const app = await fixture({ mode, rfb: true, rfbSize: { width: 320, height: 240 }, webrtc: true });
+  let releaseTerminal, terminals = 0;
+  const pendingReady = new Promise(resolve => { releaseTerminal = resolve; });
+  // Deliver the second visibility notification after activation but before
+  // the new terminal has announced readiness, independent of CPU speed.
+  const holdReady = mode === 'terminal' && hint === 'visibility-pulse';
+  const terminalReadyHook = () => ++terminals === 2 ? pendingReady : undefined;
+  const app = await fixture({ mode, rfb: true, rfbSize: { width: 320, height: 240 }, webrtc: true,
+    terminalReadyHook: holdReady ? terminalReadyHook : undefined });
   try {
     await page.addInitScript(mode => {
       if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
@@ -273,11 +280,13 @@ for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offli
       await expect(page.locator('#direct-probe-status')).toContainText('新连接已启用');
       expect(await frame.evaluate(() => window.committedCandidate.connectionState)).toBe('connected');
       await expect.poll(() => mode === 'terminal' ? app.terminalConnections : app.vncConnections).toBe(2);
+      if (holdReady) await expect.poll(() => terminals).toBe(2);
       const pings = await frame.evaluate(() => window.committedCandidate.healthSends);
       await frame.evaluate(hint => {
         if (hint === 'offline') { Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online')); }
         else { Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); }
       }, hint);
+      releaseTerminal();
       await expect.poll(() => frame.evaluate(() => window.committedCandidate.healthSends), { timeout: 5000 }).toBeGreaterThan(pings);
       await expect(page.locator('#connection-status')).toContainText(mode === 'terminal' ? '终端在线' : '桌面在线');
       expect(await frame.evaluate(() => window.committedPeers.length)).toBe(2);
@@ -285,7 +294,7 @@ for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offli
     await expect.poll(() => frame.evaluate(() => window.committedPeers[0].channels.find(c => c.label === 'codex-control').channel.readyState)).toBe('closed');
     expect(await page.locator('#desktop-frame').getAttribute('src')).toBe(source);
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]); expect(app.managementStats.restarts).toBe(0);
-  } finally { await app.close(); }
+  } finally { releaseTerminal(); await app.close(); }
 });
 
 for (const mode of ['terminal', 'desktop']) for (const seamless of [true, false]) test(`healthy ${mode} ${seamless ? 'unified' : 'legacy'} rechecks saved hints and preserves its renderer and input`, async ({ page }) => {
