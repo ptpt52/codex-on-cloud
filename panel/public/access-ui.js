@@ -4,14 +4,18 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   const $ = id => document.getElementById(id), dialog = $('access-dialog'), unlockDialog = $('unlock-dialog'), confirmation = $('access-confirm');
   const lockButton = $('screen-lock-button');
   const retry = $('access-retry');
-  let controller, unlockController, busy = false, loading = false, locking = false, unlocking = false, current, confirmResolve, sharedCredential, savingSection = '';
+  let controller, unlockController, lockController, busy = false, loading = false, unlocking = false, current, confirmResolve, sharedCredential, savingSection = '';
   const clearPasswords = () => { $('screen-lock-password').value = $('temporary-password').value = $('temporary-share').value = ''; $('temporary-share').hidden = true; sharedCredential = null; $('temporary-copy').disabled = true; };
   function closeConfirmation() { if (confirmation.open) confirmation.close(); if (confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); } }
+  function retireLock() { lockController?.abort(); lockController = null; }
   function update() {
+    // A poll may confirm the lock before the write reply arrives. A later
+    // unlock belongs to a new viewer and must not receive that old reply.
+    if (lockController && !allowed()) retireLock();
     $('access-actions').hidden = !allowed();
     lockButton.hidden = !allowed() || !lockEnabled();
-    lockButton.disabled = locking || busy;
-    const lockLabel = locking ? '正在锁定…' : '立即锁定';
+    lockButton.disabled = !!lockController || busy;
+    const lockLabel = lockController ? '正在锁定…' : '立即锁定';
     if (lockButton.textContent !== lockLabel) lockButton.textContent = lockLabel;
     if (!allowed() && dialog.open) dialog.close();
     if ((!canUnlock() || !needsUnlock()) && unlockDialog.open) unlockDialog.close();
@@ -86,17 +90,18 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   $('access-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => { if (dialog.open) return; controller?.abort(); controller = null; loading = false; closeConfirmation(); clearPasswords(); });
   lockButton.addEventListener('click', async () => {
-    if (!allowed() || !lockEnabled() || busy || locking) return;
-    locking = true; update(); activity();
+    if (!allowed() || !lockEnabled() || busy || lockController) return;
+    const request = new AbortController();
+    lockController = request; update(); activity();
     try {
-      const value = await api('/api/security/lock', { method: 'POST', body: {}, signal: AbortSignal.timeout(15000) });
-      changed(value.access);
+      const value = await api('/api/security/lock', { method: 'POST', body: {}, signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
+      if (lockController === request) changed(value.access);
     } catch (error) {
-      if (allowed()) {
+      if (lockController === request && allowed()) {
         toast(error.outcome === 'rejected' ? error.message : '锁定结果未知，请查看连接状态确认。', true);
         if (error.outcome !== 'rejected') await recheck();
       }
-    } finally { locking = false; update(); activity(); }
+    } finally { if (lockController === request) { lockController = null; update(); activity(); } }
   });
   function confirmUpdate(enabled) {
     $('access-confirm-title').textContent = enabled ? '更新临时访问？' : '停用临时账号？';
@@ -139,8 +144,8 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     catch { if (valid()) { $('temporary-share').value = text; $('temporary-share').hidden = false; $('temporary-share').focus(); $('temporary-share').select(); $('access-status').textContent = '请长按或使用系统复制；也可以再次点击复制按钮。'; } }
   });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { if (unlockDialog.open) unlockDialog.close(); if (dialog.open) dialog.close(); } });
-  const close = () => { if (dialog.open) dialog.close(); if (unlockDialog.open) unlockDialog.close(); closeConfirmation(); clearPasswords(); };
+  const close = () => { retireLock(); if (dialog.open) dialog.close(); if (unlockDialog.open) unlockDialog.close(); closeConfirmation(); clearPasswords(); };
   for (const modal of [dialog, unlockDialog, confirmation]) modal.addEventListener('toggle', activity);
   window.addEventListener('pagehide', close);
-  return { update, unlock, close, get blocking() { return dialog.open || unlockDialog.open || confirmation.open || busy || locking || unlocking; } };
+  return { update, unlock, close, get blocking() { return dialog.open || unlockDialog.open || confirmation.open || busy || !!lockController || unlocking; } };
 }

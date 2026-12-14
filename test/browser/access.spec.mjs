@@ -268,3 +268,36 @@ test('an incomplete lock response reports uncertainty and never repeats the requ
     expect(locks).toBe(2); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a delayed lock acknowledgement cannot retire a subsequently unlocked viewer', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let locks = 0;
+  try {
+    await configure(app);
+    await login(page, app); await unlock(page);
+    page.on('request', request => { if (request.url().endsWith('/api/security/lock')) locks++; });
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (new URL(args[0], location.href).pathname === '/api/security/lock') {
+          window.fetch = original;
+          const acknowledgement = await response.json();
+          response.json = () => new Promise(resolve => { window.releaseLock = () => resolve(acknowledgement); });
+        }
+        return response;
+      };
+    });
+    await page.locator('#toggle-controls-button').click();
+    await page.locator('#screen-lock-button').click();
+    await page.waitForFunction(() => !!window.releaseLock);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.locator('#connection-status')).toContainText('屏幕已锁定');
+    await page.locator('#takeover-button').click();
+    await unlock(page);
+    const frame = page.locator('#desktop-frame'), src = await frame.getAttribute('src');
+    await page.evaluate(() => { window.releaseLock(); });
+    expect(await frame.getAttribute('src')).toBe(src);
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    expect(locks).toBe(1); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
