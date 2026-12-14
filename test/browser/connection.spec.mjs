@@ -8,6 +8,13 @@ async function login(page, app) {
   await page.getByRole('button', { name: '连接工作空间' }).click();
   await expect(page.locator('#connection-status')).toContainText('桌面在线');
 }
+async function waitForDesktopInput(page) {
+  // Online acknowledges the transport. noVNC stays view-only until the
+  // first framebuffer is ready and the parent has enabled input.
+  const frame = page.frameLocator('#desktop-frame');
+  await expect(frame.locator('#status')).toHaveJSProperty('hidden', true);
+  await expect(frame.locator('#pan-layer')).toHaveJSProperty('hidden', true);
+}
 function observeWrites(page) {
   const writes = { input: 0, claims: 0, logins: 0 };
   page.on('request', request => {
@@ -168,16 +175,19 @@ for (const mode of ['terminal', 'desktop']) test(`${mode} native keys respect th
     const status = page.locator('#connection-status'), online = mode === 'terminal' ? '终端在线' : '桌面在线';
     await expect(status).toHaveText(online);
     const target = page.frameLocator('#desktop-frame').locator(mode === 'terminal' ? '.xterm-helper-textarea' : '#screen canvas');
+    if (mode === 'desktop') await waitForDesktopInput(page);
     await target.press('a');
     await expect.poll(typed).toEqual(['a']);
     await page.route('**/api/state', route => route.abort('failed'));
     await refresh();
     await expect(status).toHaveText('等待网络');
     await expect(page.locator('[data-key="Enter"]')).toBeDisabled();
+    if (mode === 'desktop') await expect(page.frameLocator('#desktop-frame').locator('#pan-layer')).toHaveJSProperty('hidden', false);
     await target.press('b');
     await page.unroute('**/api/state');
     await refresh();
     await expect(status).toHaveText(online);
+    if (mode === 'desktop') await waitForDesktopInput(page);
     await target.press('c');
     await expect.poll(typed).toEqual(['a', 'c']);
     expect(mode === 'terminal' ? app.terminalConnections : app.vncConnections).toBe(1);
@@ -194,7 +204,7 @@ test('a desktop input pause releases held keys and mouse buttons on the original
   }));
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
   try {
-    await login(page, app);
+    await login(page, app); await waitForDesktopInput(page);
     const canvas = page.frameLocator('#desktop-frame').locator('#screen canvas');
     await canvas.hover();
     await page.mouse.down();
