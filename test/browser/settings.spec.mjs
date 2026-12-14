@@ -411,3 +411,40 @@ test('signing out clears the desktop settings snapshot and recovery details befo
     await expect(page.locator('#settings-current')).not.toContainText('1600');
   } finally { await app.close(); }
 });
+
+test('a desktop save from a previous login cannot lock or replace the new form', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        if (url !== '/api/desktop/settings' || options.method !== 'POST') return original(url, options);
+        window.fetch = original;
+        const reply = await original(url, options);
+        const value = await reply.json();
+        window.oldSave = options.signal;
+        return new Promise(resolve => { window.releaseSave = () => resolve(Response.json(value)); });
+      };
+    });
+    const width = page.locator('#desktop-width');
+    await width.fill('1700'); await page.locator('#save-desktop-settings').click();
+    await page.waitForFunction(() => !!window.releaseSave);
+    await page.locator('#close-desktop-settings').click();
+    if (await page.locator('#workspace-tools').isVisible()) await page.locator('#close-controls-button').click();
+    await page.locator('#logout-button').click(); await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await openTools(page); await page.locator('#desktop-settings-button').click();
+    await expect(width).toHaveValue('1700');
+    expect(await width.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.oldSave.aborted)).toBe(true);
+    await width.fill('1800');
+    await page.evaluate(async () => { window.releaseSave(); await new Promise(resolve => requestAnimationFrame(resolve)); });
+    await expect(page.locator('#refresh-desktop-settings')).toBeEnabled();
+    await expect(width).toHaveValue('1800');
+    await expect(page.locator('#desktop-settings-status')).not.toContainText('已保存');
+    expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});

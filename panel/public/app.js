@@ -125,7 +125,7 @@ let controlReady = false, controlPending = null, controlSequence = 0, desktopTex
 let panelSequence = 0, panelRoute = 'https', rtcConfig;
 const panelRequests = new Map();
 let switchTimer;
-let desktopSettings = null, settingsController = null, settingsTimer, settingsBusy = false, settingsLoadError = '', settingsActionStatus = '';
+let desktopSettings = null, settingsController = null, settingsTimer, settingsWrite = null, settingsBusy = false, settingsLoadError = '', settingsActionStatus = '';
 let viewportTimer, viewportController, viewportWaiter, viewportApplied = '', viewportResizing = false;
 let confirmation = null, uiGeneration = 0;
 let terminalCatalog = [], terminalSlots = [], selectedTerminal = '', terminalBusy = false, terminalFocusBusy = false, terminalSwitching = false, terminalController = null, terminalLoadAttempted = false;
@@ -1977,6 +1977,7 @@ function renderDesktopSettings() {
 }
 function resetDesktopSettings() {
   stopSettingsPolling();
+  settingsWrite?.abort(); settingsWrite = null; settingsBusy = false;
   desktopSettings = null; settingsLoadError = settingsActionStatus = '';
   $('desktop-settings-form').reset();
   $('confirm-desktop-restart').checked = false;
@@ -2026,8 +2027,8 @@ async function settingsAction(path, body) {
   const live = path.endsWith('/resolution'), saving = path === '/api/desktop/settings';
   if (live && (viewportController || !views.active.resizeReady || !views.active.nativeIdle || inputPaused())) return;
   stopSettingsPolling();
-  const controller = live ? new AbortController() : null;
-  const timeout = live ? setTimeout(() => controller.abort(), 10000) : null;
+  const controller = settingsWrite = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
   const expected = { width: desktopSettings.saved.width, height: desktopSettings.saved.height };
   if (live) { viewportController = controller; viewportResizing = true; renderInputControls(); }
   const pausesInput = path.endsWith('/apply');
@@ -2042,7 +2043,9 @@ async function settingsAction(path, body) {
   }[path];
   settingsBusy = true; renderDesktopSettings();
   try {
-    const result = await api(path, { method: 'POST', body, signal: controller?.signal || AbortSignal.timeout(10000) });
+    const result = await api(path, { method: 'POST', body, signal: controller.signal });
+    if (settingsWrite !== controller) return;
+    controller.signal.throwIfAborted();
     if (saving && (!validSavedSettings(result) || result.saved.width !== body.width || result.saved.height !== body.height)) {
       throw Error('设置保存响应与提交的尺寸不符');
     }
@@ -2053,6 +2056,7 @@ async function settingsAction(path, body) {
       controlsState.viewport = { ...controlsState.viewport, actual: result.actual, fixed: result.fixed };
       viewportApplied = '';
       await waitForViewport(result.actual, controller.signal);
+      if (settingsWrite !== controller) return;
     }
     if (jobType) {
       const job = result?.job;
@@ -2065,9 +2069,11 @@ async function settingsAction(path, body) {
     $('confirm-desktop-restart').checked = false;
     stopSettingsPolling();
     await loadDesktopSettings(path !== '/api/desktop/terminal-display');
+    if (settingsWrite !== controller) return;
     if (live) settingsActionStatus = '分辨率已立即应用，当前任务保留，无需重启。';
     else if (saving) settingsActionStatus = '服务器分辨率已保存，需显式应用。';
   } catch (error) {
+    if (settingsWrite !== controller) return;
     if ((saving || jobType) && (!error.status || error.status >= 500 || error.outcome === 'unknown')) {
       // Preserve the draft until the user reconciles against a fresh read.
       settingsActionStatus = '';
@@ -2080,16 +2086,20 @@ async function settingsAction(path, body) {
       clearTimeout(timeout);
       await waitForViewport(expected, controller.signal).catch(() => {});
     }
+    if (settingsWrite !== controller) return;
     if (live) await loadDesktopSettings(true);
+    if (settingsWrite !== controller) return;
     settingsActionStatus = live && (!error.status || error.status >= 500) ? '分辨率应用结果未确认，请刷新设置查看；不会自动重试或重启桌面。' : error.message;
     if (live && settingsLoadError) settingsLoadError = [settingsActionStatus, settingsLoadError].join(' ');
   }
   finally {
     clearTimeout(timeout);
-    if (live && viewportController === controller) { viewportController = null; viewportResizing = false; viewportApplied = ''; }
-    settingsBusy = false;
-    if (pausesInput || live) { if (pausesInput) maintenancePending = false; stopPolling(); void poll(); }
-    renderConnection();
+    if (settingsWrite === controller) {
+      if (live && viewportController === controller) { viewportController = null; viewportResizing = false; viewportApplied = ''; }
+      settingsWrite = null; settingsBusy = false;
+      if (pausesInput || live) { if (pausesInput) maintenancePending = false; stopPolling(); void poll(); }
+      renderConnection();
+    }
   }
 }
 $('desktop-settings-button').addEventListener('click', async () => {
