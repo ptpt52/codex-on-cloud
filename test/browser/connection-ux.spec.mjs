@@ -144,3 +144,31 @@ test('an incomplete diagnostic response does not claim a fresh update or interru
     expect(app.vncConnections).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a reopened diagnostics dialog keeps its new read and polling after the prior close event', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    await expect(page.locator('#connection-refresh-state')).toContainText('更新于');
+    await page.evaluate(async () => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/diagnostics') return original(url, options);
+        window.fetch = original;
+        window.newRead = options.signal;
+        return new Promise(resolve => { window.finishRead = () => resolve(original(url, options)); });
+      };
+      const closed = new Promise(resolve => document.getElementById('connection-dialog').addEventListener('close', resolve, { once: true }));
+      document.getElementById('close-connection').click();
+      document.getElementById('connection-button').click();
+      await closed;
+    });
+    await expect(page.locator('#connection-dialog')).toBeVisible();
+    expect(await page.evaluate(() => window.newRead.aborted)).toBe(false);
+    await page.evaluate(() => window.finishRead());
+    await expect(page.locator('#refresh-connection')).toBeEnabled();
+    const next = page.waitForRequest('**/api/diagnostics', { timeout: 7500 });
+    await next;
+    expect(app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});

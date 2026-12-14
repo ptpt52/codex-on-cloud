@@ -65,7 +65,8 @@ export function createConnectionTraceUI({ $, connectionTrace, views, service, st
     renderConnectionTrace();
   }
   $('connection-dialog').addEventListener('toggle', sync);
-  $('connection-dialog').addEventListener('close', clearCopy);
+  $('connection-dialog').addEventListener('beforetoggle', clearCopy);
+  $('connection-dialog').addEventListener('close', () => { if (!$('connection-dialog').open) clearCopy(); });
   $('connection-trace').addEventListener('toggle', renderConnectionTrace);
   $('clear-connection-trace')?.addEventListener('click', clearConnectionTrace);
   $('copy-connection-trace')?.addEventListener('click', async () => {

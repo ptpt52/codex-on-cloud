@@ -1820,6 +1820,9 @@ window.addEventListener('offline', () => {
   if (!pollController && pollTimer === undefined) pollTimer = setTimeout(poll, 4000);
 });
 function openConnectionStatus() {
+  if ($('connection-dialog').open) return;
+  // A previous close may still be queued while the next dialog opens.
+  stopDiagnostics();
   $('direct-hints-form').querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');
   $('direct-server-ip').value = directHints.value.server;
   $('direct-browser-ip').value = directHints.value.browser;
@@ -1831,7 +1834,7 @@ function openConnectionStatus() {
 }
 for (const id of ['connection-button', 'tools-connection-button']) $(id).addEventListener('click', openConnectionStatus);
 $('close-connection').addEventListener('click', () => $('connection-dialog').close());
-$('connection-dialog').addEventListener('close', stopDiagnostics);
+$('connection-dialog').addEventListener('close', () => { if (!$('connection-dialog').open) stopDiagnostics(); });
 $('refresh-connection').addEventListener('click', () => { void poll(); void loadDiagnostics(); });
 const hintProbeLabels = { probing: '正在验证新候选，当前连接继续运行。', waiting: '候选已验证，等待操作空闲及备用通道就绪。', switching: '正在选择并切换可用路径。',
   selected: '新连接已启用，实际路径见下方。', verified: '新候选已验证并待命，按路径质量选择。', kept: '已验证候选，保留当前更快的连接。',
