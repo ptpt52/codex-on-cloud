@@ -547,3 +547,31 @@ test('Escape clears a confirmed one-time key while the overview is still pending
     await expect(page.locator('#key-list')).toContainText('/node/confirmed-secret/');
   } finally { await h.close(); }
 });
+
+for (const reissue of [false, true]) test(`a key reply for another node never displays a join command (reissue=${reissue})`, async ({ page }) => {
+  const h = await adminFixture();
+  let writes = 0;
+  try {
+    const node = reissue && await h.center.registry.createKey({ name: '原节点', slug: 'expected' });
+    await loginAdmin(page, h.origin);
+    await page.route('**/admin/api/keys' + (reissue ? '/*/reissue' : ''), async route => {
+      writes++;
+      const response = await route.fetch(), value = await response.json();
+      if (reissue) value.id = '0'.repeat(32);
+      else Object.assign(value, { slug: 'other', path: '/node/other/' });
+      await route.fulfill({ response, json: value });
+    });
+    if (reissue) await more(page, node.id, 'reissue');
+    else {
+      await page.locator('#new-key').click();
+      await page.locator('#key-name').fill('新节点'); await page.locator('#key-slug').fill('expected');
+    }
+    await page.locator('#create-key').click();
+    await expect(page.locator('#key-form-error')).toContainText('操作结果未确认', { timeout: 1800 });
+    await expect(page.locator('#secret-dialog')).toBeHidden();
+    await expect(page.locator('#join-command')).toHaveValue('');
+    await page.locator('#key-dialog .reconcile').click();
+    await expect(page.locator('#key-list')).toContainText('/node/expected/');
+    expect(writes).toBe(1);
+  } finally { await h.close(); }
+});

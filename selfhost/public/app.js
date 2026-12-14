@@ -235,7 +235,14 @@ $('key-form').addEventListener('submit', event => {
   try { expiry = expiration('key', $('key-never-expires').checked); } catch (error) { $('key-form-error').textContent = error.message; return; }
   const reissued = !!target, path = target ? '/api/keys/' + target.id + '/reissue' : '/api/keys';
   const body = target ? { ...expiry, revision: target.revision } : { name: $('key-name').value, slug: $('key-slug').value, ...expiry, revision };
-  void mutate($('key-dialog'), 'key-form-error', () => api(path, { method: 'POST', body }), value => secret(value, reissued));
+  const expected = target || body;
+  void mutate($('key-dialog'), 'key-form-error', async () => {
+    const value = await api(path, { method: 'POST', body });
+    if (value.slug !== expected.slug || value.name !== expected.name.trim() || (reissued && value.id !== expected.id)) {
+      throw Error('授权响应与所选节点不符');
+    }
+    return value;
+  }, value => secret(value, reissued));
 });
 $('edit-form').addEventListener('submit', event => {
   event.preventDefault(); const body = { name: $('edit-name').value, revision: target.revision };
