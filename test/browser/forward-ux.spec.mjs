@@ -363,3 +363,30 @@ test('choosing an IME candidate in a helper rule name cannot save the mapping', 
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a rule response delivered after the deadline keeps the submitted draft for reconciliation', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page); await page.locator('#forward-rule-add').click();
+    await page.locator('#forward-rule-name').fill('核对这条规则');
+    await page.clock.install();
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.saves = 0;
+      window.fetch = async (url, options) => {
+        if (!String(url).endsWith('/api/forward/agents/rule')) return original(url, options);
+        window.saves++;
+        const value = await (await original(url, options)).json();
+        window.waitingForDeadline = true;
+        return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(Response.json(value)), { once: true }));
+      };
+    });
+    await page.locator('#forward-create').click();
+    await page.waitForFunction(() => window.waitingForDeadline);
+    await page.clock.fastForward(8100);
+    await expect(page.locator('#forward-agent-rules article')).toHaveCount(1);
+    await expect(page.locator('#forward-rule-error')).toContainText('结果未确认', { timeout: 1500 });
+    await expect(page.locator('#forward-rule-name')).toHaveValue('核对这条规则');
+    expect(await page.evaluate(() => window.saves)).toBe(1);
+  } finally { await app.close(); }
+});

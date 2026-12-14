@@ -189,6 +189,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     try {
       const value = await api('/api/forward/agents/' + path, { method: 'POST', body, signal: request.signal });
       if (epoch !== generation || selectedId !== id || !live()) return null;
+      request.signal.throwIfAborted();
       if (path === 'rule' && (!validId(value?.id) ||
           (body.id !== undefined && value.id !== body.id) || value.revision !== (body.revision ?? 0) + 1 ||
           value.name !== body.name || value.enabled !== body.enabled || !matchesRuleConfig(value.config, body.config))) {
