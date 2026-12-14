@@ -58,11 +58,14 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, copyAttempt = null;
   const rows = new Map(), tabs = [];
   const live = () => allowed() && visible(), selected = () => agents.find(a => a.id === selectedId);
-  let readError = '';
-  const message = (text, failedRead = '') => { readError = failedRead; $('forward-agent-status').textContent = text; };
+  let messageSource = '';
+  const message = (text, source = '') => { messageSource = source; $('forward-agent-status').textContent = text; };
   const currentRule = id => selected()?.rules.find(r => r.id === id);
   const busy = () => !!pending;
-  function clearKey() { copyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = ''; }
+  function clearKey() {
+    copyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = '';
+    if (messageSource === 'key-copy') message('');
+  }
   function update() {
     if (!allowed() && permitted || permitted && managing !== !!canManage()) reset();
     permitted = !!allowed(); managing = !!canManage();
@@ -140,6 +143,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   }
   async function loadKey() {
     const agent = selected(); if (!agent || !live() || keyRequest || agent.keyRevision === keyRevision) return;
+    if (keyRevision) clearKey(); // A different revision was published by another view.
     const epoch = generation, id = agent.id, request = keyRequest = new AbortController(), timeout = setTimeout(() => request.abort(), 8000);
     $('forward-agent-key').value = ''; update();
     try {
@@ -150,7 +154,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       if (value.id !== id || !Number.isSafeInteger(value.revision) || typeof value.key !== 'string' || !value.key.startsWith('COCA2.') || value.key.length > 2048) throw Error('助手 key 响应无效');
       if (value.revision < selected().keyRevision) return;
       keyRevision = value.revision; $('forward-agent-key').value = value.key;
-      if (readError === 'key') message('');
+      if (messageSource === 'key') message('');
     } catch (error) {
       if (keyRequest === request && epoch === generation && id === selectedId && live()) {
         message(request.signal.aborted ? '助手 key 读取超时，请刷新重试。' : error.message, 'key');
@@ -165,7 +169,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       if (reading !== request || epoch !== generation || !live()) return;
       request.signal.throwIfAborted();
       if (!validAgentSnapshot(value, canManage())) throw Error('固定助手配置无效，请检查节点版本');
-      if (readError === 'status') message('');
+      if (messageSource === 'status') message('');
       agents = value.agents; statusKnown = true;
       const agent = agents.find(a => a.slot === selectedSlot) || agents[0];
       if (selectedId !== (agent?.id || '')) { selectedId = agent?.id || ''; selectedSlot = agent?.slot || 1; clearKey(); }
@@ -238,8 +242,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     const key = $('forward-agent-key').value, epoch = generation, agentId = selectedId; if (!key || !live()) return;
     const attempt = copyAttempt = {};
     const current = () => epoch === generation && agentId === selectedId && copyAttempt === attempt && live() && key === $('forward-agent-key').value;
-    try { await navigator.clipboard.writeText(key); if (current()) message('key 已复制。请在对应电脑的助手窗口粘贴。'); }
-    catch { if (current()) { $('forward-agent-key').focus(); $('forward-agent-key').select(); message('请手动复制已选中的 key。'); } }
+    try { await navigator.clipboard.writeText(key); if (current()) message('key 已复制。请在对应电脑的助手窗口粘贴。', 'key-copy'); }
+    catch { if (current()) { $('forward-agent-key').focus(); $('forward-agent-key').select(); message('请手动复制已选中的 key。', 'key-copy'); } }
   });
   $('forward-agent-inventory-refresh').addEventListener('click', async () => { const agent = selected(); if (agent && await mutate('inventory', { id: agent.id })) message('已请求刷新设备信息。'); });
   function renderDirection() {

@@ -191,3 +191,22 @@ test('helper clipboard results follow the latest action across diagnostics and k
     expect(await status.textContent()).toContain('脱敏诊断报告已复制');
   } finally { await app.close(); }
 });
+
+test('rotating a helper key retires clipboard feedback for the previous revision', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async () => { window.copiedRevision = document.getElementById('forward-agent-key').value; },
+    } }));
+    const copy = page.locator('#forward-agent-key-copy'), status = page.locator('#forward-agent-status');
+    await copy.click(); await expect(status).toContainText('key 已复制');
+    await page.locator('#forward-agent-rekey').click(); await page.locator('#forward-agent-confirm-accept').click();
+    await page.waitForFunction(() => {
+      const text = document.getElementById('forward-agent-key').value;
+      return !!text && text !== window.copiedRevision;
+    });
+    expect(await status.textContent()).not.toContain('key 已复制');
+    await copy.click(); await expect(status).toContainText('key 已复制');
+  } finally { await app.close(); }
+});
