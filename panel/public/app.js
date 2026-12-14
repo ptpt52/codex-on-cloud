@@ -47,7 +47,7 @@ let streamProtocolEnabled = false, modeStandbyEnabled = false;
 let draftStorage;
 try { draftStorage = sessionStorage; } catch {}
 const terminalState = createTerminalState(draftStorage, nodeIdentity());
-let draftIdentity = null, draftNotice = '', desktopFocusFailureKey = '';
+let draftIdentity = null, unsavedDraft = null, desktopFocusFailureKey = '';
 let draftLeavePending, draftUnloadApproved = false, draftUnloadListening = false, draftCopy = null;
 let inputBusy = false;
 let inputComposing = false;
@@ -175,13 +175,15 @@ function rememberDraft() {
   // the window draft. A bound editor can still deliberately save an empty value.
   if (!draftIdentity) return true;
   const text = $('mobile-input').value;
-  if (!draftNotice && !terminalState.persistenceFailed && text === terminalState.read(draftIdentity)) return true;
+  if (!unsavedDraft && !terminalState.persistenceFailed && text === terminalState.read(draftIdentity)) return true;
   const saved = terminalState.save(draftIdentity, text);
-  draftNotice = saved ? '' : '草稿空间已满，请先复制当前文字或在终端管理中清理旧终端草稿。';
+  // Keep at most the current editor (maxlength 32768) outside the nine slots.
+  // A locked login must clear the field without losing this pending draft.
+  unsavedDraft = saved ? null : { ...draftIdentity, text };
   return saved;
 }
 function draftsAtRisk() {
-  return permissions.role !== 'temporary' && (!!draftNotice && !!$('mobile-input').value || terminalState.persistenceFailed && terminalState.hasDrafts);
+  return permissions.role !== 'temporary' && (!!unsavedDraft || terminalState.persistenceFailed && terminalState.hasDrafts);
 }
 function beforeDraftUnload(event) {
   if (draftUnloadApproved) return;
@@ -196,7 +198,7 @@ function pasteLimitMessage(text) {
   return '';
 }
 function renderDraftSafety() {
-  const risk = draftsAtRisk(), field = $('mobile-input'), backup = !!field.value || terminalState.hasDrafts;
+  const risk = draftsAtRisk(), field = $('mobile-input'), backup = !!draftIdentity && (!!field.value || terminalState.hasDrafts);
   const saved = risk ? '草稿仅在当前页面；离开前请复制或导出。' : field.value ? '当前草稿已保存在此浏览器标签页。' : terminalState.hasDrafts ? '本节点其他终端的草稿已保留。' : '当前草稿为空。';
   const text = saved + pasteLimitMessage(field.value);
   if ($('draft-save-state').textContent !== text) $('draft-save-state').textContent = text;
@@ -224,7 +226,8 @@ function leaveWorkspace(kind, force = false) {
     if ($('draft-leave-dialog').open) return;
     draftLeavePending = { kind, generation: uiGeneration };
     $('draft-leave-title').textContent = '草稿尚未安全保存';
-    $('draft-leave-description').textContent = '部分文字仅保留在当前页面。离开前请复制当前草稿，或导出本节点全部草稿。';
+    $('draft-leave-description').textContent = draftIdentity ? '部分文字仅保留在当前页面。离开前请复制当前草稿，或导出本节点全部草稿。'
+      : '部分文字仅保留在当前页面。请先解锁，再复制或导出草稿。';
     $('confirm-draft-leave').hidden = false; $('cancel-draft-leave').textContent = '留在当前页面';
     $('draft-leave-status').textContent = ''; $('draft-leave-dialog').showModal(); $('cancel-draft-leave').focus(); renderInputControls(); return;
   }
@@ -238,7 +241,7 @@ function leaveWorkspace(kind, force = false) {
   });
 }
 function initializeTerminalSelection() {
-  const unsaved = draftNotice && $('mobile-input').value ? { ...draftIdentity, text: $('mobile-input').value } : null;
+  const unsaved = unsavedDraft;
   const saved = terminalState.selection;
   draftIdentity = saved || { id: '', token: '' };
   selectedTerminal = saved?.id || (terminalMode() ? 'main' : '');
@@ -326,7 +329,8 @@ function renderTerminalSelection() {
   terminalActions.render(entries, { visible: owned, disabled });
   const message = desktopFocusUnconfirmed() ? '桌面窗口尚未确认切换，草稿已保留；请重新点击目标终端标签。'
     : invalid ? '原终端未通过身份校验，草稿已保留；请刷新列表或手动选择目标。'
-    : draftNotice || (terminalState.persistenceFailed ? '浏览器未能保存草稿，刷新前请复制重要文字。' : '');
+    : unsavedDraft ? '草稿空间已满，请先复制当前文字或在终端管理中清理旧终端草稿。'
+    : terminalState.persistenceFailed ? '浏览器未能保存草稿，刷新前请复制重要文字。' : '';
   $('draft-status').textContent = message; $('draft-status').hidden = !message;
   renderDraftSafety();
   $('terminal-switch-status').textContent = terminalSwitchReadStatus || (invalid || desktopFocusUnconfirmed() ? message : terminalSelectionState === 'loading' ? '正在核对终端…' : '');

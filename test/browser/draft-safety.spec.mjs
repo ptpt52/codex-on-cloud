@@ -131,13 +131,18 @@ test('refresh during unlock keeps the existing window draft', async ({ page }) =
   } finally { await app.close(); }
 });
 
-test('clearing full draft slots saves the current editor before removing the leave warning', async ({ page }) => {
+async function seedFullDrafts(page) {
   const key = 'codex-cloud.terminals.v1.' + nodeId;
   await page.addInitScript(key => {
     if (window !== parent || sessionStorage.getItem(key)) return;
     const drafts = Array.from({ length: 9 }, (_, i) => ({ id: 'main', token: '%' + (i + 100) + ':' + (i + 4000), text: '旧草稿 ' + i }));
     sessionStorage.setItem(key, JSON.stringify({ version: 1, selection: null, drafts }));
   }, key);
+  return key;
+}
+
+test('clearing full draft slots saves the current editor before removing the leave warning', async ({ page }) => {
+  const key = await seedFullDrafts(page);
   const app = await setup(page, false);
   try {
     await expect(page.locator('#draft-save-state')).toHaveAttribute('data-saved', 'false');
@@ -178,6 +183,32 @@ test('late clipboard results cannot confirm a newer draft or select text after c
     await expect(page.locator('#copy-draft')).toBeEnabled();
     expect(await editor.evaluate(field => [field.selectionStart, field.selectionEnd])).toEqual([2, 2]);
     await expect(editor).toHaveValue('修改后的草稿');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
+
+test('a full editor survives session expiry and a locked login without exposing the text before unlock', async ({ page }) => {
+  await seedFullDrafts(page);
+  const app = await setup(page, false);
+  try {
+    expect(await unloadBlocked(page)).toBe(true);
+    await page.context().clearCookies();
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.locator('#login-view')).toBeVisible({ timeout: 8000 });
+    const pin = 'test-only-locked-draft';
+    await app.login(); await app.claim();
+    expect((await app.request('/api/security/screen-lock', { method: 'POST', body: { enabled: true, password: pin } })).status).toBe(200);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    await expect(page.locator('#unlock-dialog')).toBeVisible();
+    await expect(page.locator('#mobile-input')).toHaveValue('');
+    await expect(page.locator('#export-drafts')).toBeDisabled();
+    expect(await unloadBlocked(page)).toBe(true);
+    await page.locator('#unlock-password').fill(pin);
+    await page.locator('#unlock-submit').click();
+    await expect(page.locator('#connection-status')).toContainText('终端在线');
+    await expect(page.locator('#mobile-input')).toHaveValue('中文草稿\n不能丢失');
+    expect(await unloadBlocked(page)).toBe(true);
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
