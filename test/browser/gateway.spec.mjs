@@ -272,3 +272,22 @@ test('a failed node check identifies stale health and a subsequent refresh recov
     await expect(health(b)).toHaveText(/^就绪/);
   } finally { await h.close(); }
 });
+
+test('a malformed node row cannot partially replace the last confirmed list', async ({ page }) => {
+  const h = await gatewayHTTPFixture(); await h.add(1); await h.add(2);
+  try {
+    await control(page, h);
+    const rows = page.locator('#nodes h3'), before = await rows.allTextContents();
+    await page.route('**/__nodes/api/nodes?offset=0', async route => {
+      const response = await route.fetch(), json = await response.json();
+      json.nodes[0].name = '不应显示'; json.nodes[1].id = null;
+      await route.fulfill({ response, json });
+    }, { times: 1 });
+    await page.locator('#refresh').click();
+    await expect(page.locator('#refresh')).toBeEnabled();
+    expect(await rows.allTextContents()).toEqual(before);
+    await expect(page.locator('#status')).toHaveText('节点列表响应无效');
+    await page.locator('#refresh').click();
+    await expect(page.locator('#status')).toContainText('列表已刷新');
+  } finally { await h.close(); }
+});

@@ -36,6 +36,12 @@ async function api(path, { method = 'GET', body, signal } = {}) {
     return value;
   } finally { clearTimeout(timer); controllers.delete(controller); }
 }
+const validId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+function validRows(rows) {
+  return Array.isArray(rows) && rows.length <= 16
+    && rows.every(row => validId(row?.id) && typeof row.name === 'string' && row.name.trim() && row.name.length <= 48)
+    && new Set(rows.map(row => row.id)).size === rows.length;
+}
 function health(value) { return value.ready === true ? '就绪' : value.ready === false ? '当前不可用' : '尚未检查'; }
 function renderHealth(row, node, failed = false) {
   const last = health(node) + (node.checkedAt ? ' · ' + new Date(node.checkedAt).toLocaleTimeString() + ' 检查' : '');
@@ -88,7 +94,10 @@ async function load(probe = true) {
   const epoch = ++generation; loading = true; update();
   try {
     const value = await api('nodes?offset=' + offset); if (epoch !== generation) return;
-    if (!value || value.version !== 1 || !Array.isArray(value.nodes) || value.nodes.length > 16 || typeof value.csrf !== 'string' || !Number.isSafeInteger(value.revision)) throw Error('节点列表响应无效');
+    if (value?.version !== 1 || !validRows(value.nodes) || !value.nodes.every(node => ['terminal', 'desktop'].includes(node.mode))
+      || typeof value.csrf !== 'string' || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.total) || value.total < 0
+      || value.nodes.length !== Math.min(16, Math.max(0, value.total - offset)) || value.next !== (offset + 16 < value.total ? offset + 16 : null)
+      || (value.activeId !== null && !validId(value.activeId))) throw Error('节点列表响应无效');
     state = value; csrf = value.csrf; $('boot-status').hidden = true; $('login').hidden = true; $('workspace').hidden = $('logout').hidden = false; render();
     if (probe) void probes(epoch);
     return true;
