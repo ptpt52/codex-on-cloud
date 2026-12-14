@@ -1970,7 +1970,7 @@ async function loadDesktopSettings(resetForm = false) {
 }
 async function settingsAction(path, body) {
   if (settingsBusy || !desktopSettings || !loggedIn || !owned) return;
-  const live = path.endsWith('/resolution');
+  const live = path.endsWith('/resolution'), saving = path === '/api/desktop/settings';
   if (live && (viewportController || !views.active.resizeReady || !views.active.nativeIdle || inputPaused())) return;
   stopSettingsPolling();
   const controller = live ? new AbortController() : null;
@@ -1989,6 +1989,9 @@ async function settingsAction(path, body) {
   settingsBusy = true; renderDesktopSettings();
   try {
     const result = await api(path, { method: 'POST', body, signal: controller?.signal || AbortSignal.timeout(10000) });
+    if (saving && (!validSavedSettings(result) || result.saved.width !== body.width || result.saved.height !== body.height)) {
+      throw Error('设置保存响应与提交的尺寸不符');
+    }
     if (live) {
       clearTimeout(timeout);
       controlsState.viewport = { ...controlsState.viewport, ...result };
@@ -2005,6 +2008,12 @@ async function settingsAction(path, body) {
     if (live) settingsActionStatus = '分辨率已立即应用，当前任务保留，无需重启。';
     else if (!result.job) settingsActionStatus = '服务器分辨率已保存，需显式应用。';
   } catch (error) {
+    if (saving && (!error.status || error.status >= 500 || error.outcome === 'unknown')) {
+      // Preserve the draft until the user reconciles against a fresh read.
+      settingsActionStatus = '';
+      settingsLoadError = '分辨率保存结果未确认，请刷新设置核对。不会自动重试或重启桌面。';
+      return;
+    }
     if (live && !controller.signal.aborted && (!error.status || error.status >= 500)) {
       clearTimeout(timeout);
       await waitForViewport(expected, controller.signal).catch(() => {});

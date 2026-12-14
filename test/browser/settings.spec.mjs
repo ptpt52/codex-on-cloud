@@ -245,3 +245,34 @@ test('a malformed desktop settings refresh preserves the last display and unsave
     expect(app.managementStats.saves).toBe(0); expect(app.managementStats.restarts).toBe(0);
   } finally { await app.close(); }
 });
+
+for (const committed of [false, true]) test(`uncertain settings saves retain manual dimensions without replay (committed=${committed})`, async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  let writes = 0;
+  try {
+    await open(page, app);
+    await page.route('**/api/desktop/settings', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      writes++;
+      if (committed) {
+        const response = await route.fetch(), json = await response.json();
+        json.saved.width = 1600;
+        return route.fulfill({ response, json });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.locator('#desktop-width').fill('1920');
+    await page.locator('#save-desktop-settings').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('保存结果未确认', { timeout: 2200 });
+    await expect(page.locator('#desktop-width')).toHaveValue('1920');
+    await expect(page.locator('#save-desktop-settings')).toBeDisabled();
+    await expect(page.locator('#apply-desktop-settings')).toBeDisabled();
+    await page.locator('#refresh-desktop-settings').click();
+    await expect(page.locator('#desktop-width')).toBeEnabled();
+    await expect(page.locator('#desktop-width')).toHaveValue('1920');
+    if (committed) await expect(page.locator('#settings-pending')).toContainText('待应用：1920 × 1600');
+    else await expect(page.locator('#save-desktop-settings')).toBeEnabled();
+    expect(writes).toBe(1); expect(app.managementStats.saves).toBe(Number(committed));
+    expect(app.managementStats.restarts).toBe(0); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
