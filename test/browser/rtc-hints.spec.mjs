@@ -176,3 +176,18 @@ test('updating hints during signaling leaves that negotiation snapshot and its s
     expect(await page.locator('#desktop-frame').getAttribute('src')).toBe(source);
   } finally { release(); await app.close(); }
 });
+
+test('editing saved hints retires the success message without changing the stored selection', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await login(page, app); await settings(page);
+    const status = page.locator('#direct-hints-status'), server = page.locator('#direct-server-ip');
+    await save(page, '192.168.1.20', '', false);
+    await expect(status).toContainText('已保存到当前浏览器');
+    await server.fill('192.168.1.21');
+    expect(await status.textContent()).not.toContain('已保存');
+    await page.locator('#close-connection').click(); await settings(page);
+    await expect(server).toHaveValue('192.168.1.20');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

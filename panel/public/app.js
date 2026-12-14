@@ -1902,10 +1902,8 @@ function startHintProbe() {
   else void serviceLink.recheck(state => hintProbeReport(id, phase, state));
 }
 $('direct-hints-form').addEventListener('input', event => {
-  if (event.target.hasAttribute('aria-invalid')) {
-    event.target.removeAttribute('aria-invalid');
-    $('direct-hints-status').textContent = '';
-  }
+  event.target.removeAttribute('aria-invalid');
+  if (!event.currentTarget.querySelector('[aria-invalid]')) $('direct-hints-status').textContent = '';
 });
 $('direct-hints-form').addEventListener('submit', event => {
   event.preventDefault();
