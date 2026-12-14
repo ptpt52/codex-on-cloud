@@ -73,25 +73,32 @@ export function createTerminalState(storage, nodeId = '') {
     if (raw.length > STATE_LIMIT) { persistenceFailed = true; return; }
     try {
       if (!storage) throw new Error('Session storage unavailable');
+      let reclaim;
       if (nodeId) {
         if (!Number.isInteger(storage.length) || storage.length > 256) throw Error('Draft storage metadata limit');
         const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index)).filter(key => key?.startsWith(TERMINAL_STATE_KEY + '.'));
         const full = !keys.includes(storageKey) && keys.length >= NODE_DRAFT_LIMIT;
-        let total = raw.length, reclaim;
+        let total = raw.length;
         for (const key of keys) {
           if (key === storageKey) continue;
           const saved = storage.getItem(key);
           const length = saved?.length || 0;
           // When saving text, reclaim a selection-only record before turning
           // down a new draft. A node that contains text never loses its slot.
-          if (!reclaim && full && drafts.size && keys.length === NODE_DRAFT_LIMIT && selectionOnly(saved)) reclaim = key;
+          if (!reclaim && full && drafts.size && keys.length === NODE_DRAFT_LIMIT && selectionOnly(saved)) reclaim = { key, saved };
           else total += length;
         }
         if (full && !reclaim) throw Error('Node draft limit');
         if (total > STATE_LIMIT) throw Error('Node draft byte limit');
-        if (reclaim) storage.removeItem(reclaim);
+        if (reclaim) storage.removeItem(reclaim.key);
       }
-      storage.setItem(storageKey, raw);
+      try { storage.setItem(storageKey, raw); }
+      catch (error) {
+        // Quota can still reject the larger draft. Restore the bounded
+        // selection while storage is writable, keeping the draft in memory.
+        if (reclaim) storage.setItem(reclaim.key, reclaim.saved);
+        throw error;
+      }
       if (!nodeId) storage.removeItem('codex-cloud.draft');
       persistenceFailed = false;
     } catch { persistenceFailed = true; }

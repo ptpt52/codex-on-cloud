@@ -120,3 +120,28 @@ test('malformed identities and oversized saved state cannot restore an unsafe ta
   const state = createTerminalState(storage); assert.equal(state.selection, null);
   assert.equal(state.choose({ id: 'main', token: 'untrusted' }), false); assert.equal(state.save({ id: '__proto__', token: '%0:1' }, 'bad'), false);
 });
+
+test('a failed node draft write restores the selection reclaimed for that write', () => {
+  const storage = memory();
+  Object.defineProperty(storage, 'length', { get: () => storage.map.size });
+  storage.key = index => [...storage.map.keys()][index] ?? null;
+  const node = n => n.toString(16).padStart(32, '0');
+  for (let i = 0; i < 16; i++) createTerminalState(storage, node(i)).choose(main);
+  const before = new Map(storage.map);
+  const save = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (value.length > 256) throw Error('quota exceeded');
+    save(key, value);
+  };
+  const next = createTerminalState(storage, node(16));
+  next.save(main, 'x'.repeat(500));
+  assert.equal(next.persistenceFailed, true);
+  assert.equal(next.read(main).length, 500);
+  assert.equal(storage.length, 16);
+  assert.deepEqual(storage.map, before);
+  storage.setItem = save;
+  next.save(main, 'saved');
+  assert.equal(next.persistenceFailed, false);
+  assert.equal(createTerminalState(storage, node(16)).read(main), 'saved');
+  assert.equal(storage.length, 16);
+});
