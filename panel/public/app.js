@@ -925,7 +925,7 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
   });
   if (!signal?.aborted && response.status === 401 && path !== '/api/login') showLogin(loggedIn ? '登录已过期，请重新登录' : '');
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalidResponse();
-  if (data.code === 'node_changed') {
+  if (!signal?.aborted && data.code === 'node_changed') {
     setNodeReachable(false);
     nodeMismatch = accessExpired = true; owned = false; serviceLink.stop(); stopPolling(); stopFrame(); stopDiagnostics(); renderConnection();
   }

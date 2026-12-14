@@ -299,3 +299,28 @@ for (const dialog of ['editor', 'confirmation']) test('a queued close cannot res
     }
   } finally { await app.close(); }
 });
+
+test('a retired helper read cannot disconnect the desktop with a late node change', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app);
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/forward') return original(url, options);
+        window.fetch = original;
+        window.policySignal = options.signal;
+        return new Promise(resolve => {
+          window.finishPolicy = () => resolve(Response.json({ code: 'node_changed', error: '入口已切换' }, { status: 409 }));
+        });
+      };
+    });
+    await open(page);
+    await page.locator('#forward-close').click();
+    await page.waitForFunction(() => window.policySignal.aborted);
+    await page.evaluate(() => window.finishPolicy());
+    await expect(page.locator('#connection-status')).toContainText('桌面在线', { timeout: 1800 });
+    await open(page);
+    await expect(page.locator('#forward-agent-section')).toBeVisible();
+  } finally { await app.close(); }
+});
