@@ -28,10 +28,13 @@ async function api(path, { method = 'GET', body, signal } = {}) {
   const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
     const response = await fetch(prefix + 'api/' + path, { method, credentials: 'same-origin', redirect: 'error', headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(method === 'GET' ? {} : { 'x-csrf-token': csrf }) }, body: body === undefined ? undefined : JSON.stringify(body), signal: requestSignal });
+    if (response.status === 401 && path !== 'login' && current(epoch) && !requestSignal.aborted) {
+      loggedOut('网关登录已过期');
+      throw Object.assign(Error('网关登录已过期'), { status: 401 });
+    }
     let value; try { value = await response.json(); } catch { throw Error('响应未确认，请刷新状态核对'); }
     requestSignal.throwIfAborted();
     if (!current(epoch)) throw new DOMException('页面已离开', 'AbortError');
-    if (response.status === 401 && path !== 'login') loggedOut('网关登录已过期');
     if (!response.ok) throw Object.assign(Error(value.error || '请求未完成'), { status: response.status });
     return value;
   } finally { clearTimeout(timer); controllers.delete(controller); }

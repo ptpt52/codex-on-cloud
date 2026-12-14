@@ -311,3 +311,20 @@ test('a failed page change keeps refresh on the visible page and allows retry', 
     await expect(page.locator('#page')).toHaveText('第 1 页');
   } finally { await h.close(); }
 });
+
+test('a current non-JSON 401 closes the gateway workspace and clears enrollment', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  try {
+    await control(page, h);
+    await page.locator('#enrollment summary').click();
+    await page.locator('#code-name').fill('设备');
+    await page.locator('#create-code').click();
+    await expect(page.locator('#new-code')).toBeVisible();
+    await page.route('**/__nodes/api/nodes?offset=0', route => route.fulfill({ status: 401, body: '' }), { times: 1 });
+    await page.locator('#refresh').click();
+    await expect(page.locator('#login')).toBeVisible({ timeout: 1800 });
+    await expect(page.locator('#login-error')).toContainText('网关登录已过期');
+    await expect(page.locator('#workspace')).toBeHidden();
+    expect(await page.locator('#code-value').evaluate(input => input.value.length)).toBe(0);
+  } finally { await h.close(); }
+});
