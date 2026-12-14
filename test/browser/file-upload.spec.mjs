@@ -245,3 +245,24 @@ test('an upload reply for another name or byte count stays unconfirmed without r
     expect(writes(app)).toHaveLength(2);
   } finally { await app.close(); }
 });
+
+test('a late directory action cannot close a reopened file browser', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  try {
+    await page.route('**/api/desktop/transfer-directory', async route => {
+      const response = await route.fetch(); await held; await route.fulfill({ response });
+    });
+    await page.goto(app.config.origin); await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await page.locator('#files-button').click(); await page.locator('#open-transfer-directory').click();
+    await expect.poll(() => app.managementStats.folderOpens).toBe(1);
+    await page.locator('#close-files').click(); await page.locator('#files-button').click();
+    await expect(page.locator('#files-dialog')).toBeVisible();
+    release();
+    await expect(page.locator('#open-transfer-directory')).toBeEnabled();
+    await expect(page.locator('#files-dialog')).toBeVisible({ timeout: 1200 });
+    expect(app.managementStats.folderOpens).toBe(1);
+  } finally { release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});

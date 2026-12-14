@@ -8,7 +8,7 @@ import { nodeLink } from './node-scope.js';
 
 // One transfer or deletion, one directory read, two expiring download URLs. No replay.
 export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink, startService, canInsert, canOpenDirectory, insertDraft, openDirectory, trace, changed = () => {} }) {
-  let fileTransfer, fileDeletion, deleteSupported = false, filePathCopyBusy = false, filePathGeneration = 0, disposed = false;
+  let fileTransfer, fileDeletion, deleteSupported = false, filePathCopyBusy = false, dialogGeneration = 0, disposed = false;
   const listeners = [];
   const listen = (element, type, handler) => { element.addEventListener(type, handler); listeners.push(() => element.removeEventListener(type, handler)); };
   function sizeLabel(size) { return size >= 1048576 ? `${(size / 1048576).toFixed(1)} MiB` : `${Math.ceil(size / 1024)} KiB`; }
@@ -111,18 +111,18 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   async function copyFilePath(name) {
     if (filePathCopyBusy || !state().loggedIn || state().accessExpired || !$('files-dialog').open) return;
     let path; try { path = transferFilePath(state().directory, name); } catch (error) { return toast(error.message, true); }
-    const generation = state().generation, previewGeneration = filePathGeneration;
+    const generation = state().generation, previewGeneration = dialogGeneration;
     filePathCopyBusy = true; $('file-path-fallback').hidden = true; renderFileControls();
     try {
       if (!navigator.clipboard?.writeText) throw Error('clipboard unavailable');
       await navigator.clipboard.writeText(path);
-      if (generation === state().generation && previewGeneration === filePathGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) $('file-list-status').textContent = '已复制服务器完整路径。';
+      if (generation === state().generation && previewGeneration === dialogGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) $('file-list-status').textContent = '已复制服务器完整路径。';
     } catch {
-      if (generation === state().generation && previewGeneration === filePathGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) {
+      if (generation === state().generation && previewGeneration === dialogGeneration && state().loggedIn && !state().accessExpired && $('files-dialog').open) {
         $('file-path-preview').value = path; $('file-path-fallback').hidden = false;
         $('file-path-preview').focus({ preventScroll: true }); $('file-path-preview').select();
       }
-    } finally { if (previewGeneration === filePathGeneration) { filePathCopyBusy = false; renderFileControls(); } }
+    } finally { if (previewGeneration === dialogGeneration) { filePathCopyBusy = false; renderFileControls(); } }
   }
   function insertFilePath(name) {
     if (!canInsert() || !$('files-dialog').open) return;
@@ -131,14 +131,16 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   }
   listen($('open-transfer-directory'), 'click', async () => {
     if (!canOpenDirectory()) return;
-    const generation = state().generation;
+    const generation = state().generation, dialog = dialogGeneration;
+    const current = () => !disposed && dialog === dialogGeneration && $('files-dialog').open &&
+      generation === state().generation && state().loggedIn && !state().accessExpired;
     try {
       const result = await openDirectory();
-      if (generation !== state().generation || !state().loggedIn || state().accessExpired || !result) return;
+      if (!current() || !result) return;
       if (result.ok !== true) throw Error('打开目录的结果未确认，请先查看桌面');
       $('files-dialog').close(); toast('已请求在远程桌面打开共享目录。');
     } catch (error) {
-      if (generation === state().generation && state().loggedIn && !state().accessExpired) $('file-list-status').textContent = `${error.message}；不会自动重试。`;
+      if (current()) $('file-list-status').textContent = `${error.message}；不会自动重试。`;
     }
   });
   const readFiles = signal => readFilePages((page, signal) => api('/api/files?page=' + page, { signal }), signal, trace);
@@ -150,7 +152,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   listen($('files-button'), 'click', () => void action($('files-button'), async () => { startService(); $('files-dialog').showModal(); await loadFiles(); }));
   listen($('close-files'), 'click', () => $('files-dialog').close());
   listen($('files-dialog'), 'close', clearFilter);
-  listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); filePathGeneration++; filePathCopyBusy = false; fileListReader.cancel(); $('file-path-preview').value = ''; $('file-path-fallback').hidden = true; $('upload-zone').classList.remove('drag-over'); });
+  listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); dialogGeneration++; filePathCopyBusy = false; fileListReader.cancel(); $('file-path-preview').value = ''; $('file-path-fallback').hidden = true; $('upload-zone').classList.remove('drag-over'); });
   listen($('upload-zone'), 'click', () => { if (!$('upload-zone').disabled) $('upload-input').click(); });
   const refresh = $('refresh-files');
   listen(refresh, 'click', async () => {
@@ -348,7 +350,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   });
 
   function reset(reason = 'closed') {
-    filePathGeneration++; filePathCopyBusy = false;
+    dialogGeneration++; filePathCopyBusy = false;
     const transfer = fileTransfer; fileTransfer = undefined; transfer?.controller.abort(reason); changed();
     cancelDeletion(); uploadPrompt.cancel(); fileListReader.cancel(); clearFileURLs(); fileProgress.clear();
     $('upload-input').value = ''; $('file-path-preview').value = ''; $('file-path-fallback').hidden = true;
