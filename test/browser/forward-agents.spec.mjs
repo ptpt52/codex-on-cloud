@@ -233,3 +233,35 @@ test('a malformed helper snapshot keeps the last rule list and does not stop pol
     expect(errors).toEqual([]);
   } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('helper key read timeouts stay visible until the key itself is available again', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app);
+    await page.clock.install();
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (!url.startsWith('/api/forward/agents/key?')) return original(url, options);
+        if (!window.keyPending) {
+          window.keyPending = true;
+          return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+        }
+        window.fetch = original;
+        return new Promise(resolve => { window.finishKey = () => resolve(original(url, options)); });
+      };
+    });
+    await page.locator('#forward-button').click();
+    await page.waitForFunction(() => window.keyPending);
+    await page.clock.fastForward(8001);
+    const status = page.locator('#forward-agent-status'), copy = page.locator('#forward-agent-key-copy');
+    await expect(status).toContainText('key 读取超时', { timeout: 2000 });
+    await expect(copy).toBeDisabled();
+    await page.locator('#forward-refresh').click();
+    await page.waitForFunction(() => !!window.finishKey);
+    await expect(status).toContainText('key 读取超时');
+    await page.evaluate(() => window.finishKey());
+    await expect(copy).toBeEnabled();
+    await expect(status).toBeEmpty();
+  } finally { await app.close(); }
+});

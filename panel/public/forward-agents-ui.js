@@ -58,8 +58,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, keyCopyAttempt = null;
   const rows = new Map(), tabs = [];
   const live = () => allowed() && visible(), selected = () => agents.find(a => a.id === selectedId);
-  let readError = false;
-  const message = (text, failedRead = false) => { readError = failedRead; $('forward-agent-status').textContent = text; };
+  let readError = '';
+  const message = (text, failedRead = '') => { readError = failedRead; $('forward-agent-status').textContent = text; };
   const currentRule = id => selected()?.rules.find(r => r.id === id);
   const busy = () => !!pending;
   function clearKey() { keyCopyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = ''; }
@@ -141,16 +141,21 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   async function loadKey() {
     const agent = selected(); if (!agent || !live() || keyRequest || agent.keyRevision === keyRevision) return;
     const epoch = generation, id = agent.id, request = keyRequest = new AbortController(), timeout = setTimeout(() => request.abort(), 8000);
-    $('forward-agent-key').value = '';
+    $('forward-agent-key').value = ''; update();
     try {
       const value = await api('/api/forward/agents/key?id=' + id, { signal: request.signal });
       // Rotation can retire a completed read without changing the selected slot.
-      if (keyRequest !== request || request.signal.aborted || epoch !== generation || id !== selectedId || !live()) return;
+      if (keyRequest !== request || epoch !== generation || id !== selectedId || !live()) return;
+      request.signal.throwIfAborted();
       if (value.id !== id || !Number.isSafeInteger(value.revision) || typeof value.key !== 'string' || !value.key.startsWith('COCA2.') || value.key.length > 2048) throw Error('助手 key 响应无效');
       if (value.revision < selected().keyRevision) return;
       keyRevision = value.revision; $('forward-agent-key').value = value.key;
-    } catch (error) { if (epoch === generation && id === selectedId && live() && !request.signal.aborted) message(error.message); }
-    finally { clearTimeout(timeout); if (keyRequest === request) keyRequest = null; update(); }
+      if (readError === 'key') message('');
+    } catch (error) {
+      if (keyRequest === request && epoch === generation && id === selectedId && live()) {
+        message(request.signal.aborted ? '助手 key 读取超时，请刷新重试。' : error.message, 'key');
+      }
+    } finally { clearTimeout(timeout); if (keyRequest === request) keyRequest = null; update(); }
   }
   async function refresh() {
     if (!live() || pending || reading) return;
@@ -160,7 +165,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       if (reading !== request || epoch !== generation || !live()) return;
       request.signal.throwIfAborted();
       if (!validAgentSnapshot(value, canManage())) throw Error('固定助手配置无效，请检查节点版本');
-      if (readError) message('');
+      if (readError === 'status') message('');
       agents = value.agents; statusKnown = true;
       const agent = agents.find(a => a.slot === selectedSlot) || agents[0];
       if (selectedId !== (agent?.id || '')) { selectedId = agent?.id || ''; selectedSlot = agent?.slot || 1; clearKey(); }
@@ -168,7 +173,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     } catch (error) {
       if (epoch === generation && reading === request && live()) {
         statusKnown = false; render(); update();
-        message(request.signal.aborted ? '助手状态更新超时，请刷新列表确认。' : error.message, true);
+        message(request.signal.aborted ? '助手状态更新超时，请刷新列表确认。' : error.message, 'status');
       }
     }
     finally { clearTimeout(timeout); if (reading === request) reading = null; }
