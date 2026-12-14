@@ -5,7 +5,8 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   const lockButton = $('screen-lock-button');
   const retry = $('access-retry');
   let controller, unlockController, lockController, busy = false, loading = false, unlocking = false, current, confirmResolve, sharedCredential, savingSection = '';
-  const clearPasswords = () => { $('screen-lock-password').value = $('temporary-password').value = $('temporary-share').value = ''; $('temporary-share').hidden = true; sharedCredential = null; $('temporary-copy').disabled = true; };
+  const clearSharing = () => { $('temporary-share').value = ''; $('temporary-share').hidden = true; sharedCredential = null; $('temporary-copy').disabled = true; };
+  const clearPasswords = () => { $('screen-lock-password').value = $('temporary-password').value = ''; clearSharing(); };
   function closeConfirmation() { if (confirmation.open) confirmation.close(); if (confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); } }
   function retireLock() { lockController?.abort(); lockController = null; }
   function update() {
@@ -36,13 +37,21 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     $('temporary-copy').disabled = busy || loading || !sharedCredential || !allowed();
     $('unlock-submit').disabled = unlocking || !canUnlock();
   }
-  function render(value) {
+  function render(value, saved = '') {
     const screen = value?.screen, temporary = value?.temporary;
     if (typeof screen?.enabled !== 'boolean' || typeof screen.configured !== 'boolean' || typeof temporary?.enabled !== 'boolean' || typeof temporary.active !== 'boolean' || typeof temporary.username !== 'string' || temporary.expires !== null && !Number.isSafeInteger(temporary.expires)) throw new Error('访问设置响应无效，请重新读取。');
-    current = value; $('screen-lock-enabled').checked = value.screen.enabled;
+    if (saved !== 'temporary' || current?.screen.enabled !== screen.enabled || current.screen.configured !== screen.configured) {
+      $('screen-lock-enabled').checked = screen.enabled;
+      $('screen-lock-password').value = '';
+    }
+    if (saved !== 'screen' || current?.temporary.username !== temporary.username || current.temporary.expires !== temporary.expires) {
+      $('temporary-enabled').checked = temporary.enabled;
+      $('temporary-username').value = temporary.username || 'visitor';
+      $('temporary-password').value = '';
+    }
+    current = value;
     $('screen-lock-current').textContent = screen.enabled ? '已开启' : '未开启'; $('screen-lock-current').dataset.active = String(screen.enabled);
     $('screen-lock-password').placeholder = value.screen.configured ? '留空保留已配置密码；新密码 4–128 个字符' : '请设置 4–128 个字符的屏幕锁密码';
-    $('temporary-enabled').checked = value.temporary.enabled; $('temporary-username').value = value.temporary.username || 'visitor';
     $('temporary-state').textContent = temporary.enabled ? temporary.active ? '当前有效' : '已过期' : '未开启'; $('temporary-state').dataset.active = String(temporary.active);
     $('temporary-current').textContent = value.temporary.enabled ? `${value.temporary.active ? '当前有效' : '已过期'}，截止 ${new Date(value.temporary.expires).toLocaleString()}` : '当前未启用临时账号。';
   }
@@ -123,7 +132,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     busy = true; savingSection = temporary ? 'temporary' : 'screen'; $('access-status').textContent = temporary ? '正在保存临时账号…' : '正在保存屏幕锁…'; update(); const request = new AbortController(); controller = request;
     try {
       const value = await api(path, { method: 'POST', body, signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
-      clearPasswords(); render(value); changed(value.access);
+      clearSharing(); render(value, savingSection); changed(value.access);
       if (dialog.open) { $('access-status').textContent = temporary ? '临时账号设置已保存。' : '屏幕锁设置已保存。'; sharedCredential = temporary && body.enabled && body.password ? { username: value.temporary.username, password: body.password, expires: value.temporary.expires } : null; }
       if (needsUnlock()) { toast('屏幕锁已更新，请输入锁密码继续操作'); unlock(); }
     } catch (error) {
@@ -139,7 +148,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     event.preventDefault(); void save('/api/security/temporary-account', { enabled: $('temporary-enabled').checked, username: $('temporary-username').value.trim(), password: $('temporary-password').value, durationMs: Number($('temporary-duration').value) }, true);
   });
   $('screen-lock-enabled').addEventListener('input', update);
-  for (const id of ['temporary-enabled', 'temporary-username', 'temporary-password', 'temporary-duration']) $(id).addEventListener('input', () => { sharedCredential = null; $('temporary-copy').disabled = true; $('temporary-share').value = ''; $('temporary-share').hidden = true; update(); });
+  for (const id of ['temporary-enabled', 'temporary-username', 'temporary-password', 'temporary-duration']) $(id).addEventListener('input', () => { clearSharing(); update(); });
   $('temporary-copy').addEventListener('click', async () => {
     if (!allowed() || !sharedCredential || busy || loading) return;
     const credential = sharedCredential, valid = () => allowed() && dialog.open && sharedCredential === credential && !busy && !loading;

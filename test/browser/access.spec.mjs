@@ -372,3 +372,29 @@ test('a queued close event does not erase new input in a reopened unlock dialog'
     expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+for (const save of ['temporary', 'screen']) test('saving ' + save + ' settings preserves the unrelated access draft', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await openAccessSettings(page, app);
+    const temporary = save === 'temporary';
+    if (temporary) {
+      await page.locator('#screen-lock-enabled').check();
+      await page.locator('#screen-lock-password').fill(pin);
+      await submitVisitor(page);
+    } else {
+      await page.locator('#temporary-enabled').check();
+      await page.locator('#temporary-username').fill('pending');
+      await page.locator('#temporary-password').fill(guestPassword);
+      await page.locator('#screen-lock-save').click();
+    }
+    await expect(page.locator('#access-status')).toContainText('已保存');
+    const draft = temporary ? 'screen-lock' : 'temporary';
+    expect(await page.locator('#' + draft + '-enabled').isChecked()).toBe(true);
+    expect(await page.locator('#' + draft + '-password').evaluate(input => input.value.length)).toBe(temporary ? pin.length : guestPassword.length);
+    if (!temporary) await expect(page.locator('#temporary-username')).toHaveValue('pending');
+    await page.locator('#access-close').click();
+    await expect(page.locator('#' + draft + '-password')).toHaveValue('');
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
