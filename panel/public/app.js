@@ -360,9 +360,12 @@ function toggleWorkspacePanel(name, desktopFocus = true) {
 function sendDisplayPreferences() {
   if (views.standby) sendStandbyPreferences();
   if (!views.active.loaded || !owned) return;
-  $('desktop-frame').contentWindow.postMessage({ type: 'codex-desktop-options', reachableDespiteOffline: !navigator.onLine && nodeOnline(), frame: String(views.active.epoch), standby: false, rtc: { ...rtcConfig, hints: directHints.value }, zoom: displayPreferences.zoom, pan: displayPreferences.pan, blocked: inputPaused() || !!accessUI?.blocking,
+  // A live terminal or framebuffer can outlast the panel state request.
+  // Apply the same admission check to native input as to toolbar actions.
+  const unavailable = !nodeOnline() || panelState !== 'online' || desktopReady !== true;
+  $('desktop-frame').contentWindow.postMessage({ type: 'codex-desktop-options', reachableDespiteOffline: !navigator.onLine && nodeOnline(), frame: String(views.active.epoch), standby: false, rtc: { ...rtcConfig, hints: directHints.value }, zoom: displayPreferences.zoom, pan: displayPreferences.pan, blocked: unavailable || inputPaused() || !!accessUI?.blocking,
     pointerMode: displayPreferences.pointerMode, pointerAccel: displayPreferences.pointerAccel, scrollTarget: displayPreferences.scrollTarget, networkDebug: displayPreferences.networkDebug,
-    handoff: (views.active.paused || viewportResizing) && !maintenancePending && !controlsState.maintenance && controlsState.available,
+    handoff: !unavailable && (views.active.paused || viewportResizing) && !maintenancePending && !controlsState.maintenance && controlsState.available,
     csrf, desktopIme: displayPreferences.desktopIme, ...(terminalMode() ? terminalDisplayOptions() : {}),
     busy: views.active.activationPending || (inputBusy && !desktopTextInput) || inputComposing || terminalBusy || terminalActions.busy || $('terminals-dialog').open || $('terminal-switch-dialog').open || $('draft-leave-dialog').open || !!clipboardUI?.busy || (controlsState.inputBusy && !desktopTextInput) || controlsState.clipboardBusy || settingsBusy || !!confirmation || shortcutMenu.open || !!accessUI?.blocking, revision: displayRevision }, location.origin);
 }

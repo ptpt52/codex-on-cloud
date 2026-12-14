@@ -148,3 +148,34 @@ test('a malformed state poll cannot enable input or reclaim the desktop', async 
     expect(app.vncConnections).toBe(1);
   } finally { await app.close(); }
 });
+
+for (const mode of ['terminal', 'desktop']) test(`${mode} native keys respect the input pause while state polling fails`, async ({ page }) => {
+  const app = await fixture({ mode, rfb: true, seamless: false, webrtc: false });
+  const keys = [];
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+    if (Buffer.isBuffer(payload) && payload.length === 8 && payload[0] === 4 && payload[1] === 1) keys.push(String.fromCharCode(payload.readUInt32BE(4)));
+  }));
+  const typed = () => mode === 'terminal' ? app.terminalInputs.map(input => input.text) : keys;
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  try {
+    await page.goto(app.config.origin);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    const status = page.locator('#connection-status'), online = mode === 'terminal' ? '终端在线' : '桌面在线';
+    await expect(status).toHaveText(online);
+    const target = page.frameLocator('#desktop-frame').locator(mode === 'terminal' ? '.xterm-helper-textarea' : '#screen canvas');
+    await target.press('a');
+    await expect.poll(typed).toEqual(['a']);
+    await page.route('**/api/state', route => route.abort('failed'));
+    await refresh();
+    await expect(status).toHaveText('等待网络');
+    await expect(page.locator('[data-key="Enter"]')).toBeDisabled();
+    await target.press('b');
+    await page.unroute('**/api/state');
+    await refresh();
+    await expect(status).toHaveText(online);
+    await target.press('c');
+    await expect.poll(typed).toEqual(['a', 'c']);
+    expect(mode === 'terminal' ? app.terminalConnections : app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});
