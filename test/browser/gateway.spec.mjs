@@ -349,3 +349,30 @@ for (const failure of ['ack', 'refresh']) test('node removal distinguishes a fai
     expect(deletes).toBe(1);
   } finally { await h.close(); }
 });
+
+async function createCode(page, name) {
+  await page.locator('#code-name').fill(name);
+  await page.locator('#create-code').click();
+  await expect(page.locator('#create-code')).toBeEnabled();
+  await expect(page.locator('#codes li').filter({ hasText: name })).toBeVisible();
+}
+
+test('revoking a code only clears its own displayed value, even if the list refresh fails', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  try {
+    await control(page, h);
+    await page.locator('#enrollment summary').click();
+    await createCode(page, '旧设备');
+    await createCode(page, '新设备');
+    const oldRow = page.locator('#codes li').filter({ hasText: '旧设备' });
+    await oldRow.getByRole('button').click();
+    await expect(oldRow).toHaveCount(0);
+    await expect(page.locator('#new-code')).toBeVisible();
+    await page.route('**/__nodes/api/codes', route => route.fulfill({ status: 503, json: { error: '列表暂不可用' } }), { times: 1 });
+    await page.locator('#codes li').filter({ hasText: '新设备' }).getByRole('button').click();
+    await expect(page.locator('#status')).toContainText('列表暂不可用');
+    expect(await page.locator('#code-value').evaluate(input => input.value.length)).toBe(0);
+    await expect(page.locator('#new-code')).toBeHidden();
+    await expect(page.locator('#codes li').filter({ hasText: '新设备' })).toHaveCount(0);
+  } finally { await h.close(); }
+});

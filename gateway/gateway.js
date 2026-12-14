@@ -6,12 +6,17 @@ const current = epoch => epoch === lifecycle && !suspended;
 function stopProbes() { probeController?.abort(); probeController = undefined; }
 function update() { for (const id of ['refresh', 'previous', 'next', 'create-code']) $(id).disabled = busy || loading; for (const button of document.querySelectorAll('[data-action]')) button.disabled = busy || loading || button.dataset.current === 'true'; }
 function message(value, error = false) { $('status').textContent = value; $('status').classList.toggle('error', error); }
+let displayedCodeId;
+function clearCode() {
+  displayedCodeId = undefined;
+  $('code-value').value = '';
+  $('new-code').hidden = true;
+}
 function resetEnrollment() {
   enrollmentGeneration++;
   $('enrollment').open = false;
   $('codes').replaceChildren();
-  $('code-name').value = $('code-value').value = '';
-  $('new-code').hidden = true;
+  $('code-name').value = ''; clearCode();
 }
 function loggedOut(note = '') {
   lifecycle++; generation++; stopProbes();
@@ -163,16 +168,30 @@ async function loadCodes() {
   catch (error) { if (!controller.signal.aborted && current(epoch)) throw error; return; }
   finally { if (codesController === controller) codesController = undefined; }
   if (controller.signal.aborted || !current(epoch) || !$('enrollment').open) return;
+  if (!validRows(value?.codes)) throw Error('接入码列表响应无效');
+  if (displayedCodeId && !value.codes.some(code => code.id === displayedCodeId)) clearCode();
   $('codes').replaceChildren();
-  for (const code of (value.codes || []).slice(0, 16)) {
+  for (const code of value.codes) {
     const row = document.createElement('li'), name = document.createElement('span'), button = document.createElement('button'); name.textContent = code.name; button.className = 'secondary'; button.textContent = '撤销'; button.type = 'button';
-    button.addEventListener('click', async () => { if (!current(epoch)) return; button.disabled = true; try { await api('codes/' + code.id, { method: 'DELETE', body: {} }); if (current(epoch)) await loadCodes(); } catch (error) { if (current(epoch)) { message(error.message, true); button.disabled = false; } } }); row.append(name, button); $('codes').append(row);
+    button.addEventListener('click', async () => {
+      if (!current(epoch)) return;
+      button.disabled = true;
+      try {
+        const result = await api('codes/' + code.id, { method: 'DELETE', body: {} });
+        if (!current(epoch)) return;
+        if (result?.ok !== true) throw Error('撤销结果未确认，请重新打开接入码列表核对。');
+        if (displayedCodeId === code.id) clearCode();
+        row.remove();
+        await loadCodes();
+      } catch (error) { if (current(epoch)) { message(error.message, true); button.disabled = false; } }
+    });
+    row.append(name, button); $('codes').append(row);
   }
 }
 $('enrollment').querySelector('summary').addEventListener('click', () => {
   if ($('enrollment').open) enrollmentGeneration++;
 });
-$('enrollment').addEventListener('toggle', () => { const epoch = lifecycle; if ($('enrollment').open && state && current(epoch)) void loadCodes().catch(error => { if (current(epoch)) message(error.message, true); }); else { enrollmentGeneration++; codesController?.abort(); $('code-value').value = ''; $('new-code').hidden = true; } });
+$('enrollment').addEventListener('toggle', () => { const epoch = lifecycle; if ($('enrollment').open && state && current(epoch)) void loadCodes().catch(error => { if (current(epoch)) message(error.message, true); }); else { enrollmentGeneration++; codesController?.abort(); clearCode(); } });
 $('code-form').addEventListener('submit', async event => {
   event.preventDefault(); if (busy || loading || suspended) return; const epoch = lifecycle, enrollment = enrollmentGeneration; busy = true; update();
   try {
@@ -180,7 +199,7 @@ $('code-form').addEventListener('submit', async event => {
     if (!current(epoch)) return;
     if (enrollment !== enrollmentGeneration || !$('enrollment').open) {
       message('接入码已创建，面板关闭后无法再显示该接入码；可在列表中撤销。');
-    } else { $('code-value').value = value.code; $('new-code').hidden = false; }
+    } else { displayedCodeId = value.id; $('code-value').value = value.code; $('new-code').hidden = false; }
     await loadCodes();
   }
   catch (error) { if (current(epoch)) message(error.message, true); }
