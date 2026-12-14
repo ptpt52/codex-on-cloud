@@ -1211,11 +1211,10 @@ async function poll() {
   try {
     const state = await api('/api/state', { signal: controller.signal });
     if (!loggedIn || pollController !== controller) return;
-    // Cached returns use HTTPS until authentication, node scope and ownership
-    // have been checked. No viewer or service capability can bypass this gate.
-    const validStatus = typeof state.mine === 'boolean' && typeof state.desktop?.ready === 'boolean' && typeof state.controls?.available === 'boolean';
+    // Validate every transport before applying permissions or reclaiming a
+    // free desktop. Missing ownership is not evidence that it is available.
+    if (typeof state?.mine !== 'boolean' || typeof state.desktop?.ready !== 'boolean' || typeof state.controls?.available !== 'boolean') throw Error('会话状态响应不完整，输入继续暂停');
     if (cachedResumePending) {
-      if (!validStatus) throw Error('会话状态响应不完整，输入继续暂停');
       cachedResumePending = false; workspaceInitialized = true;
     }
     let mine = state.mine;
@@ -1233,10 +1232,10 @@ async function poll() {
     cacheRTC(state.rtc);
     panelState = 'online';
     desktopReady = state.desktop.ready === true;
-    controlsState = state.controls || { available: false, maintenance: false, inputBusy: false };
+    controlsState = state.controls;
     // Reuse the authenticated poll. A loaded shell or an unverified login
     // response alone must never wake a viewer after a network loss.
-    if (setNodeReachable(validStatus && !document.hidden && !controller.signal.aborted)) serviceLink.wake();
+    if (setNodeReachable(!document.hidden && !controller.signal.aborted)) serviceLink.wake();
     scheduleViewport();
     // Restore pre-existing helper feedback once. Later local attempts report
     // their own results; a mode change must not reclassify them as new history.

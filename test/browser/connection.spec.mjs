@@ -122,3 +122,29 @@ test('outer access expiry stops retries and offers a manual refresh', async ({ p
     expect(writes).toEqual({ input: 0, claims: 1, logins: 1 });
   } finally { await app.close(); }
 });
+
+test('a malformed state poll cannot enable input or reclaim the desktop', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  const writes = observeWrites(page);
+  try {
+    await login(page, app);
+    const status = page.locator('#connection-status'), enter = page.locator('[data-key="Enter"]');
+    const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(enter).toBeEnabled();
+    for (const invalid of [{ controls: { available: 'false' } }, { mine: null, claimable: true }]) {
+      await page.route('**/api/state', async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), ...invalid } });
+      });
+      await refresh();
+      await expect(status).toHaveText('等待网络');
+      await expect(enter).toBeDisabled();
+      await page.unroute('**/api/state');
+      await refresh();
+      await expect(status).toHaveText('桌面在线');
+      await expect(enter).toBeEnabled();
+    }
+    expect(writes).toEqual({ input: 0, claims: 1, logins: 1 });
+    expect(app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});
