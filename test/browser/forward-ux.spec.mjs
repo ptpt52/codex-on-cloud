@@ -342,3 +342,24 @@ test('equivalent normalized IPv6 rule targets are acknowledged', async ({ page }
     }
   } finally { await app.close(); }
 });
+
+test('choosing an IME candidate in a helper rule name cannot save the mapping', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page);
+    let writes = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/forward/agents/rule') writes++; });
+    await page.locator('#forward-rule-add').click();
+    const name = page.locator('#forward-rule-name'), editor = page.locator('#forward-rule-dialog');
+    await name.fill('中文名称'); await expect(page.locator('#forward-create')).toBeEnabled();
+    await name.dispatchEvent('compositionstart', { data: '称' });
+    await name.press('Enter');
+    await expect(page.locator('#forward-create')).toBeEnabled();
+    expect(writes).toBe(0);
+    await expect(editor).toBeVisible();
+    await name.dispatchEvent('compositionend', { data: '称' });
+    await name.press('Enter'); await expect(editor).toBeHidden();
+    await expect(page.locator('#forward-agent-rules')).toContainText('中文名称');
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});

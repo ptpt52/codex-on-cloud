@@ -277,3 +277,17 @@ test('signing out retires terminal manager drafts and session labels without clo
     await expect(page.locator('#terminal-edit-main')).toBeHidden();
   } finally { await app.close(); }
 });
+
+test('choosing an IME candidate cannot open terminal creation confirmation', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await login(page, app); await manager(page);
+    const name = page.locator('#new-terminal-name'), confirmation = page.locator('#action-confirmation');
+    await name.fill('任务名称');
+    await name.dispatchEvent('compositionstart', { data: '称' }); await name.press('Enter');
+    expect(await confirmation.isVisible()).toBe(false);
+    await name.dispatchEvent('compositionend', { data: '称' }); await name.press('Enter');
+    await expect(confirmation).toBeVisible(); await page.locator('#cancel-confirmation').click();
+    expect((await app.controls.listTerminals()).terminals).toHaveLength(1);
+  } finally { await app.close(); }
+});

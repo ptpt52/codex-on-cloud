@@ -143,6 +143,22 @@ $('mobile-input').addEventListener('compositionstart', () => { inputComposing = 
 $('mobile-input').addEventListener('compositionend', () => { inputComposing = false; renderInputControls(); sendDisplayPreferences(); });
 $('mobile-input').addEventListener('blur', () => { inputComposing = false; renderInputControls(); sendDisplayPreferences(); });
 
+// Enter can confirm a candidate before the browser reports compositionend.
+// Keep that keystroke local, including keyboards which only report code 229.
+for (const form of [$('create-terminal-form'), $('forward-form')]) {
+  let composingField;
+  form.addEventListener('compositionstart', event => { composingField = event.target; });
+  for (const type of ['compositionend', 'focusout']) form.addEventListener(type, event => {
+    if (composingField === event.target) composingField = null;
+  });
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229 || composingField === event.target)) event.preventDefault();
+  });
+  form.addEventListener('submit', event => {
+    if (composingField) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+}
+
 const directHints = createRTCHints(browserStorage, { nodeId: nodeIdentity(), basePath: entryBasePath });
 let hintProbe, hintProbeSequence = 0;
 let workspaceInitialized = false, serviceProtocol = 0;
