@@ -1,3 +1,4 @@
+import { nodeOnline } from './rtc-recheck.js';
 import { FILE_MAX, FILE_DOWNLOAD_TIMEOUT, fileTimeoutCode } from './file-wire.js';
 import { canStreamDownload, createDownloadSink } from './file-download.js';
 import { createUploadPrompt, uploadResult, validTransferName, validFileVersion, fileDownloadPath, transferFilePath, quoteFilePath, UPLOAD_PROTOCOL, FILE_DELETE_PROTOCOL, fileDeleteOptions, fileDeleteResult } from './file-upload.js';
@@ -55,7 +56,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       link.addEventListener('click', event => {
         event.preventDefault();
         if (!available) return toast('此文件名无法在网页使用，请先在节点主机改名', true);
-        if (!state().loggedIn || state().accessExpired || !navigator.onLine) return toast('文件传输暂不可用，请恢复连接后重试。', true);
+        if (!state().loggedIn || state().accessExpired || !nodeOnline()) return toast('文件传输暂不可用，请恢复连接后重试。', true);
         void downloadFile(file);
       });
       const actions = document.createElement('div'); actions.className = 'file-row-actions';
@@ -75,7 +76,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
         fallback.setAttribute('aria-label', `HTTPS 下载 ${file.name}`);
         fallback.addEventListener('click', event => {
           event.preventDefault();
-          if (!state().loggedIn || state().accessExpired || !navigator.onLine || fileTransfer || fileDeletion) return toast('请先完成当前文件操作并恢复连接。');
+          if (!state().loggedIn || state().accessExpired || !nodeOnline() || fileTransfer || fileDeletion) return toast('请先完成当前文件操作并恢复连接。');
           nativeDownload(file);
         });
         actions.append(fallback);
@@ -87,7 +88,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   function renderFileControls() {
     if (disposed) return;
     const view = state(), busy = !!(fileTransfer || fileDeletion);
-    const online = view.loggedIn && !view.accessExpired && navigator.onLine;
+    const online = view.loggedIn && !view.accessExpired && nodeOnline();
     const readable = online && !!view.directory;
     const insertable = readable && canInsert();
     for (const button of $('file-list').querySelectorAll('[data-file-copy]')) {
@@ -142,7 +143,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   });
   const readFiles = signal => readFilePages((page, signal) => api('/api/files?page=' + page, { signal }), signal, trace);
   const fileListReader = createFileListReader({ request: readFiles,
-    valid: () => !disposed && state().loggedIn && !state().accessExpired && navigator.onLine && $('files-dialog').open,
+    valid: () => !disposed && state().loggedIn && !state().accessExpired && nodeOnline() && $('files-dialog').open,
     render: (files, listing) => { deleteSupported = listing.deleteProtocol === FILE_DELETE_PROTOCOL; renderFiles(files); }, status: text => { $('file-list-status').textContent = text; },
   });
   const loadFiles = signal => fileListReader.read(signal);
@@ -162,7 +163,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   const uploadPrompt = createUploadPrompt({
     dialog: $('file-conflict-dialog'), filename: $('file-conflict-name'), detail: $('file-conflict-detail'),
     cancel: $('file-conflict-cancel'), rename: $('file-conflict-rename'), replace: $('file-conflict-replace'),
-  }, () => !disposed && state().loggedIn && !state().accessExpired && navigator.onLine, sizeLabel);
+  }, () => !disposed && state().loggedIn && !state().accessExpired && nodeOnline(), sizeLabel);
   function finishDeleteConfirmation(confirmed) {
     const entry = fileDeletion;
     if (!entry?.resolve) return;
@@ -179,7 +180,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   });
   async function deleteFile(file, trigger) {
     if (fileDeletion || fileTransfer || serviceLink.files?.busy) return toast('请先完成当前文件操作。');
-    if (disposed || !state().loggedIn || state().accessExpired || state().temporary || !navigator.onLine || !deleteSupported || !$('files-dialog').open) return;
+    if (disposed || !state().loggedIn || state().accessExpired || state().temporary || !nodeOnline() || !deleteSupported || !$('files-dialog').open) return;
     let snapshot; try { snapshot = fileDeleteOptions({ name: file.name, version: file.version }); } catch (error) { return toast(error.message, true); }
     const entry = fileDeletion = { controller: new AbortController(), generation: state().generation, sent: false };
     const current = () => !disposed && fileDeletion === entry && entry.generation === state().generation && state().loggedIn && !state().accessExpired && !state().temporary;
@@ -191,7 +192,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
         $('file-delete-name').textContent = snapshot.name; $('file-delete-dialog').showModal(); $('file-delete-cancel').focus();
       });
       if (!current()) return;
-      if (!confirmed || entry.controller.signal.aborted || !navigator.onLine) { $('upload-status').textContent = '已取消删除。'; return; }
+      if (!confirmed || entry.controller.signal.aborted || !nodeOnline()) { $('upload-status').textContent = '已取消删除。'; return; }
       entry.sent = true; entry.timer = setTimeout(() => entry.controller.abort('timeout'), 10000);
       $('upload-status').textContent = `正在删除：${snapshot.name}…`;
       fileDeleteResult(await api('/api/files/delete', { method: 'POST', body: snapshot, signal: entry.controller.signal }), snapshot.name);
@@ -215,7 +216,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   async function uploadFile(file) {
     if (fileTransfer || fileDeletion) return toast('请先完成当前文件操作。');
     if (serviceLink.files?.busy) return toast('文件直连正在处理其他下载，请完成后再操作。');
-    if (!file || !state().loggedIn || state().accessExpired || !navigator.onLine || !$('files-dialog').open) return;
+    if (!file || !state().loggedIn || state().accessExpired || !nodeOnline() || !$('files-dialog').open) return;
     if (!validTransferName(file.name, true)) { toast('文件名无效或超过 240 字节，请改名后上传。', true); $('upload-input').value = ''; return; }
     if (file.size > 50 * 1024 * 1024) { toast('文件不能超过 50 MiB', true); $('upload-input').value = ''; return; }
     const generation = state().generation, controller = new AbortController(), transfer = fileTransfer = { controller };
@@ -281,7 +282,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   async function downloadFile(file) {
     if (fileTransfer || fileDeletion) return toast('请先完成当前文件操作。');
     if (serviceLink.files?.busy) return toast('文件直连正在处理其他下载，请完成后再操作。');
-    if (!state().loggedIn || state().accessExpired || !navigator.onLine || !$('files-dialog').open) return;
+    if (!state().loggedIn || state().accessExpired || !nodeOnline() || !$('files-dialog').open) return;
     const version = validFileVersion(file.version) ? file.version : undefined;
     const available = serviceLink.files;
     const client = version && !available?.versionedDownloads ? null : available;
@@ -330,7 +331,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
     if (type === 'dragleave' && $('files-dialog').contains(event.relatedTarget)) return;
-    const active = (type === 'dragenter' || type === 'dragover') && !fileTransfer && !fileDeletion && state().loggedIn && !state().accessExpired && navigator.onLine;
+    const active = (type === 'dragenter' || type === 'dragover') && !fileTransfer && !fileDeletion && state().loggedIn && !state().accessExpired && nodeOnline();
     $('upload-zone').classList.toggle('drag-over', active);
     if (type !== 'drop') { if (event.dataTransfer) event.dataTransfer.dropEffect = active ? 'copy' : 'none'; return; }
     const items = event.dataTransfer.items, files = event.dataTransfer.files;
@@ -367,7 +368,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       fileListReader.revalidate(); uploadPrompt.revalidate();
       if (state().temporary || fileDeletion?.generation !== state().generation) cancelDeletion();
       if (!state().loggedIn || state().accessExpired) { fileTransfer?.controller.abort('auth'); cancelDeletion(); }
-      else if (!navigator.onLine) {
+      else if (!nodeOnline()) {
         // The default-route hint cannot revoke an admitted LAN/VPN transfer.
         // Its channel, ACK/read deadlines and five-minute budget still apply.
         if (fileTransfer?.path !== 'direct') fileTransfer?.controller.abort('offline');

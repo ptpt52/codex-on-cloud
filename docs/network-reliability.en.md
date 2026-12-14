@@ -31,7 +31,9 @@ Browser regressions cover a late query overlapping a file transfer over real HTT
 
 ### Liveness and page lifecycle
 
-The browser's online state determines whether to start probes and new actions. A LAN or VPN path may remain usable while the browser reports offline. Hiding the page or going offline cancels in-flight heartbeats and pauses retries. Returning starts fresh checks. A native close, failed ICE or an unsuccessful bounded health check can retire a path.
+When the browser reports offline, the workbench pauses new input and connection probes while keeping usable LAN or VPN channels. If the foreground page receives a valid authenticated response from the current node during its regular status poll, terminal and desktop connections can start even while `navigator.onLine` remains `false`. The workbench still checks ownership, the input target and channel health. It never replays input or approval decisions.
+
+This confirmation applies only to the current page. A failed status check, another offline event or hiding the page clears it. The page checks again on return. A native close, failed ICE or an unsuccessful bounded health check can retire a path.
 
 Manual reprobes follow the same lifecycle. Unified streams and legacy terminal and desktop viewers discard a candidate that has yet to take over when hidden or offline. They end that wait and preserve the working connection. If takeover was already submitted, its own acknowledgment and cleanup deadlines apply. Recovery sends no input and never recreates the desktop process.
 

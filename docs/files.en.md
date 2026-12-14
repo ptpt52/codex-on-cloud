@@ -54,7 +54,7 @@ WebRTC upload logs include `windowChunks` (negotiated window), `chunkAckMs` and 
 
 File data and service heartbeats share an SCTP connection. Valid file data or acknowledgments within the last six seconds count as evidence of life, so a heartbeat queued behind a healthy transfer cannot cause a false disconnect. Normal heartbeat detection resumes after six seconds without progress. The limit for a chunk acknowledgment or send-buffer wait is 15 seconds. Ordinary transfers allow five minutes, large downloads 30 minutes. A real disconnect or expired authorization ends the transfer.
 
-The browser's `offline` event pauses new file actions and unsent confirmations. An already dispatched WebRTC upload or download may continue over a still-working LAN or VPN. An actual channel close, chunk acknowledgment or read timeout, total deadline, loss of authorization or manual cancellation still ends it. Workstation-managed HTTPS transfers cancel on offline. The browser manages HTTPS downloads already handed to its download list.
+The browser's `offline` event pauses new file actions and unsent confirmations. An already dispatched WebRTC upload or download may continue over a still-working LAN or VPN. Once the foreground page confirms that the current node is reachable again, you can start a new file operation manually. An actual channel close, chunk acknowledgment or read timeout, total deadline, loss of authorization or manual cancellation still ends it. Workstation-managed HTTPS transfers cancel on offline. The browser manages HTTPS downloads already handed to its download list.
 
 ## Pass a file to a terminal or AI
 

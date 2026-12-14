@@ -1,3 +1,4 @@
+import { nodeOnline } from '/rtc-recheck.js';
 import { releaseCapture } from '/novnc-bundle.js';
 
 // Speed in CSS pixels/ms keeps the response similar across touch sampling
@@ -17,7 +18,7 @@ export function createDesktopPointer({ viewport, screen, cursor, controls, chang
   let hold, handledTouch = false;
   let canvas, ready = false, options = { pointerMode: 'touch', scrollTarget: 'viewport', pan: false, blocked: true };
   let position, geometry = '', gesture = null, dragging = false, shown = false;
-  const available = () => ready && canvas?.isConnected && !options.pan && !options.blocked && !document.hidden && navigator.onLine;
+  const available = () => ready && canvas?.isConnected && !options.pan && !options.blocked && !document.hidden && nodeOnline();
   // A geometry snapshot is valid for one synchronous gesture step only.
   function measure() {
     const rect = canvas?.getBoundingClientRect();

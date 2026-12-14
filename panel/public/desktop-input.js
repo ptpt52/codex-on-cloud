@@ -1,3 +1,4 @@
+import { nodeOnline } from './rtc-recheck.js';
 // Local IME capture, with a single in-flight paste and a bounded ordering buffer.
 // Nothing survives a focus/connection change or gets retried after an unknown result.
 import { appleTouchInput, createRetainedInput, retainedEdit } from './retained-input.js';
@@ -8,7 +9,7 @@ export function createDesktopInput({ screen, field, status, current, allowed, pa
   let enabled = true, composing = false, touch = false, generation = 0, pending, queue = [], bytes = 0, sequence = 0, lastCommit = '', compositionInput = false, handledInput = '', reported = '', printable, blockedReason = '';
   let retained, run = 0, lastRun = -1, lastFocus;
   const suppressed = new Set(), accepted = new Set(), delivered = new Map();
-  const ready = () => enabled && allowed() && !!current() && !document.hidden && navigator.onLine;
+  const ready = () => enabled && allowed() && !!current() && !document.hidden && nodeOnline();
   const show = text => { status.textContent = text; status.hidden = !text; };
   const release = () => {
     // Release only keys this bridge delivered. Synthetic blur changes actual

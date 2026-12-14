@@ -1,7 +1,7 @@
 import { directRetry } from './transport-policy.js';
 import { desktopTransport } from '/rtc-transport.js';
 import { createFileClient } from './file-client.js';
-import { createRTCNetworkRefresh, createRTCRecheck } from './rtc-recheck.js';
+import { createRTCNetworkRefresh, createRTCRecheck, nodeOnline } from './rtc-recheck.js';
 import { rtcRouteKind } from './rtc-stats.js';
 import { FILE_MAX, FILE_DOWNLOAD_MAX } from './file-wire.js';
 const routes = { 'GET /api/state': 'state', 'GET /api/diagnostics': 'diagnostics', 'GET /api/files': 'files', 'POST /api/files/delete': 'file-delete', 'GET /api/forward': 'forward-list' };
@@ -27,7 +27,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
   }
   function retire(issue = '') { cancelMonitor(); healthMisses = 0; const old = current, oldFiles = files; current = files = fileRecovery = undefined; state.ready = false; state.route = null; state.issue = issue; if (old) trace('path-lost', { path: 'direct', reason: issue || 'closed' }); oldFiles?.close(); old?.close(); publish(); }
   function schedule(ms = delay) {
-    if (!running || halted || document.hidden || !navigator.onLine) return;
+    if (!running || halted || document.hidden || !nodeOnline()) return;
     const due = performance.now() + ms; if (retry && retryDue <= due) return;
     clearTimeout(retry); retryDue = due; trace('retry', { path: 'direct', waitMs: Math.round(ms), reason: state.issue }); retry = setTimeout(probe, ms);
   }
@@ -87,13 +87,13 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
     queueMonitor(version, peer, 3000); publish(); return true;
   }
   async function monitor(version, peer) {
-    if (!running || epoch !== version || current !== peer || checking || replacing || document.hidden || !navigator.onLine) return;
+    if (!running || epoch !== version || current !== peer || checking || replacing || document.hidden || !nodeOnline()) return;
     // An unanswered RPC cannot hold an idle service forever. While a bounded
     // file transfer is active, preserve its separate channel and use HTTPS for
     // new controls. Retire after completion unless the late reply has drained.
     if (peer.control?.draining && !files?.busy) { retire('rpc-timeout'); schedule(1000); return; }
     const generation = ++monitorGeneration;
-    const active = () => running && epoch === version && current === peer && generation === monitorGeneration && !document.hidden && navigator.onLine;
+    const active = () => running && epoch === version && current === peer && generation === monitorGeneration && !document.hidden && nodeOnline();
     {
       // Authenticated file data/ACKs prove this shared SCTP association is
       // alive. Do not queue an idle probe behind it and retire a working file.
@@ -126,7 +126,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
   }
   async function probe() {
     clearTimeout(retry); retry = undefined;
-    if (!running || recheck.running || halted || current || pending || document.hidden || !navigator.onLine) return;
+    if (!running || recheck.running || halted || current || pending || document.hidden || !nodeOnline()) return;
     const version = epoch, controller = pending = new AbortController(); let candidate;
     probeAt = performance.now(); state.issue = 'connecting'; publish();
     try {
@@ -157,7 +157,7 @@ export function createServiceLink({ viewer, options, changed, canReplace = () =>
   function wake(event) {
     if (!running) return;
     networkRefresh.wake(event);
-    if (document.hidden || !navigator.onLine) {
+    if (document.hidden || !nodeOnline()) {
       cancelMonitor(); healthMisses = 0; clearTimeout(retry); retry = undefined; recheck.cancel();
       if (!current) pending?.abort();
       return;

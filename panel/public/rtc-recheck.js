@@ -4,6 +4,22 @@ import { rtcRouteKind } from './rtc-stats.js';
 const failureReasons = Object.freeze({ rpc_timeout: 'rpc-timeout', heartbeat_timeout: 'heartbeat', local_http_timeout: 'local-http-timeout', local_http_error: 'local-http-error', peer_closed: 'peer-closed', channel_error: 'channel-error', control_protocol: 'control-protocol', control_send: 'control-send' });
 const candidateReasons = ['unsupported', 'disabled', 'auth', 'target', 'busy', 'native-busy', 'queue-timeout', 'negotiation-timeout', 'negotiation', 'connection', 'signaling', 'signaling-timeout', 'gathering-timeout', 'ice-timeout', 'channel-timeout', 'timeout', 'protocol', 'signal-failed'];
 
+// Android can keep reporting offline on a usable LAN or VPN. Only a fresh
+// authenticated node status may override that hint. Keep it in this document,
+// never in storage, and invalidate it before existing network handlers run.
+let reachableDespiteOffline = false;
+export function nodeOnline() { return navigator.onLine || reachableDespiteOffline; }
+export function setNodeReachable(reachable) {
+  const before = nodeOnline();
+  reachableDespiteOffline = reachable === true && !navigator.onLine;
+  return before !== nodeOnline();
+}
+if (globalThis.window?.addEventListener) {
+  for (const type of ['offline', 'online', 'pagehide']) {
+    window.addEventListener(type, () => { reachableDespiteOffline = false; }, true);
+  }
+}
+
 // Network Information can report changing bandwidth on the same interface.
 // Coalesce those hints, ignore short visibility pulses, and leave failed-path
 // retries to the existing route policy.
@@ -11,7 +27,7 @@ export function createRTCNetworkRefresh({ allowed, refresh, now = () => performa
   let timer, hiddenAt, offline = false, trigger, lastRefresh = -Infinity;
   function cancel() { clearTimeout(timer); timer = trigger = undefined; }
   function wake(event) {
-    const time = now(), online = navigator.onLine;
+    const time = now(), online = nodeOnline();
     const resumed = !document.hidden && hiddenAt !== undefined && time - hiddenAt >= 10000;
     if (document.hidden) hiddenAt ??= time; else hiddenAt = undefined;
     const reconnected = offline && online;
@@ -27,7 +43,7 @@ export function createRTCNetworkRefresh({ allowed, refresh, now = () => performa
     timer = setTimeout(() => {
       const reason = trigger;
       timer = trigger = undefined;
-      if (document.hidden || !navigator.onLine || !allowed()) return;
+      if (document.hidden || !nodeOnline() || !allowed()) return;
       lastRefresh = now();
       void refresh(reason);
     }, 500);
@@ -43,7 +59,7 @@ export function createRTCRecheck({ open, current, allowed, idle, verify, replace
   let pending, committing = false;
   return { get running() { return !!pending; }, cancel({ force = false } = {}) { if (!committing || force) pending?.abort(); }, async run(report = () => {}, { automatic } = {}) {
     if (pending) { report({ state: 'busy' }); return; }
-    if (!allowed() || document.hidden || !navigator.onLine) { report({ state: 'unavailable' }); return; }
+    if (!allowed() || document.hidden || !nodeOnline()) { report({ state: 'unavailable' }); return; }
     const controller = pending = new AbortController(), timer = setTimeout(() => controller.abort(), 26000);
     let candidate, retained = false, step = 'candidate', result = 'failed', reason, outcome, status;
     let candidateClosed = false;
@@ -78,7 +94,7 @@ export function createRTCRecheck({ open, current, allowed, idle, verify, replace
       if (verify) await wait(() => verify(candidate, controller.signal));
       step = 'stats';
       const route = rtcRouteKind(await wait(() => candidate.stats())), previous = await wait(() => current(!!automatic));
-      if (controller.signal.aborted || !allowed() || document.hidden || !navigator.onLine) throw Error('cancelled');
+      if (controller.signal.aborted || !allowed() || document.hidden || !nodeOnline()) throw Error('cancelled');
       const unverifiedAgainstDirect = automatic && previous?.routeKind === 'direct' && route !== 'direct';
       const candidateMs = candidate.health.rttMs, currentMs = previous?.rttMs;
       const gain = Number.isFinite(candidateMs) && Number.isFinite(currentMs) && currentMs - candidateMs >= Math.max(15, currentMs * .2);
@@ -90,10 +106,10 @@ export function createRTCRecheck({ open, current, allowed, idle, verify, replace
       step = 'idle';
       report({ state: 'waiting' });
       while (!idle()) {
-        if (controller.signal.aborted || !allowed() || document.hidden || !navigator.onLine) throw Error('cancelled');
+        if (controller.signal.aborted || !allowed() || document.hidden || !nodeOnline()) throw Error('cancelled');
         await wait(() => new Promise(resolve => setTimeout(resolve, 100)));
       }
-      if (controller.signal.aborted || !allowed() || document.hidden || !navigator.onLine) throw Error('cancelled');
+      if (controller.signal.aborted || !allowed() || document.hidden || !nodeOnline()) throw Error('cancelled');
       step = 'switch'; log('recheck-switch');
       report({ state: 'switching' });
       const commit = () => {

@@ -1,3 +1,4 @@
+import { nodeOnline, setNodeReachable } from './rtc-recheck.js';
 import { createShortcutMenu } from './shortcut-menu.js';
 import { SHORTCUT_BY_KEY } from './shortcuts.js';
 import { createForwardUI } from './forward-ui.js';
@@ -359,7 +360,7 @@ function toggleWorkspacePanel(name, desktopFocus = true) {
 function sendDisplayPreferences() {
   if (views.standby) sendStandbyPreferences();
   if (!views.active.loaded || !owned) return;
-  $('desktop-frame').contentWindow.postMessage({ type: 'codex-desktop-options', frame: String(views.active.epoch), standby: false, rtc: { ...rtcConfig, hints: directHints.value }, zoom: displayPreferences.zoom, pan: displayPreferences.pan, blocked: inputPaused() || !!accessUI?.blocking,
+  $('desktop-frame').contentWindow.postMessage({ type: 'codex-desktop-options', reachableDespiteOffline: !navigator.onLine && nodeOnline(), frame: String(views.active.epoch), standby: false, rtc: { ...rtcConfig, hints: directHints.value }, zoom: displayPreferences.zoom, pan: displayPreferences.pan, blocked: inputPaused() || !!accessUI?.blocking,
     pointerMode: displayPreferences.pointerMode, pointerAccel: displayPreferences.pointerAccel, scrollTarget: displayPreferences.scrollTarget, networkDebug: displayPreferences.networkDebug,
     handoff: (views.active.paused || viewportResizing) && !maintenancePending && !controlsState.maintenance && controlsState.available,
     csrf, desktopIme: displayPreferences.desktopIme, ...(terminalMode() ? terminalDisplayOptions() : {}),
@@ -599,10 +600,10 @@ $('auto-resolution').addEventListener('change', () => {
 });
 function canInput(focused = false, allowHistory = false) {
   if (desktopPanActive()) return false;
-  return loggedIn && owned && !accessExpired && navigator.onLine && panelState === 'online' && desktopReady === true && views.inputReady() && !inputPaused() && !terminalBusy && (focused === true && !terminalMode() || terminalSelectionState === 'ready' && !desktopFocusUnconfirmed()) && (allowHistory || !terminalMode() || !views.active.reviewing) && !$('draft-leave-dialog').open && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
+  return loggedIn && owned && !accessExpired && nodeOnline() && panelState === 'online' && desktopReady === true && views.inputReady() && !inputPaused() && !terminalBusy && (focused === true && !terminalMode() || terminalSelectionState === 'ready' && !desktopFocusUnconfirmed()) && (allowHistory || !terminalMode() || !views.active.reviewing) && !$('draft-leave-dialog').open && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
 }
 function canManageTerminals(allowPaused = false) {
-  return loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && navigator.onLine && panelState === 'online' && controlsState.available && (allowPaused === true || !inputPaused()) && !inputBusy && !terminalBusy && !settingsBusy && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
+  return loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && nodeOnline() && panelState === 'online' && controlsState.available && (allowPaused === true || !inputPaused()) && !inputBusy && !terminalBusy && !settingsBusy && !controlsState.inputBusy && !controlsState.clipboardBusy && !clipboardUI?.busy && !accessUI?.blocking;
 }
 function hasTerminalCapacity() { return terminalCatalogVerified && terminalCatalog.length < maxTerminals; }
 function renderInputControls() {
@@ -628,7 +629,7 @@ function renderInputControls() {
   sendDisplayPreferences();
 }
 function needsRelayProbe() {
-  return workspaceInitialized && loggedIn && !accessExpired && !pageLeaving && !document.hidden && navigator.onLine &&
+  return workspaceInitialized && loggedIn && !accessExpired && !pageLeaving && !document.hidden && nodeOnline() &&
     (!owned ? !serviceLink.ready : views.active.state === 'connected' && views.active.transport !== 'direct' && !streamProtocolEnabled && !terminalMode());
 }
 function syncRelayLatency() {
@@ -657,7 +658,7 @@ function renderConnectionNotice() {
   let message = '', code = '', record;
   if (loggedIn && owned) {
     if (accessExpired) { code = 'access'; message = '访问验证已过期，输入已暂停；请刷新页面完成验证。'; }
-    else if (!navigator.onLine) { code = 'offline'; message = '网络已断开，输入已暂停；恢复后继续原会话，不会补发输入。'; }
+    else if (!nodeOnline()) { code = 'offline'; message = '网络已断开，输入已暂停；恢复后继续原会话，不会补发输入。'; }
     else if (panelState === 'offline') { code = 'service'; message = '服务连接中断，输入已暂停；正在恢复，不会补发输入。'; }
     else if ((record = inputNotices.current)) message = record.message;
     else if (views.active.paused) { code = 'switch'; message = '正在复核或切换连接，输入暂时暂停；已发送内容不会重发。'; }
@@ -685,7 +686,7 @@ function renderConnection() {
   let label;
   if (nodeMismatch) label = '入口已切换';
   else if (accessExpired) label = '访问验证已过期';
-  else if (!navigator.onLine || panelState === 'offline') label = '等待网络';
+  else if (!nodeOnline() || panelState === 'offline') label = '等待网络';
   else if (pageLeaving || cachedResumePending) label = '正在核对会话';
   else if (!owned) label = permissions.role === 'temporary' ? '临时访问' : permissions.requiresUnlock ? '屏幕已锁定' : '等待接管';
   else if (desktopReady === false) label = terminalOnly ? '终端后台未就绪' : '桌面未就绪';
@@ -703,10 +704,10 @@ function renderConnection() {
   else label = views.active.state === 'reconnecting' ? '画面重连中' : '画面连接中';
   $('connection-status').classList.toggle('offline', !['桌面在线', '终端在线', '正在切换终端…', '终端已关闭'].includes(label));
   $('connection-status').lastChild.textContent = label;
-  const overviewState = ['桌面在线', '终端在线'].includes(label) ? 'healthy' : nodeMismatch || accessExpired || !navigator.onLine || panelState === 'offline' ? 'offline' : !owned ? 'limited' : 'pending';
+  const overviewState = ['桌面在线', '终端在线'].includes(label) ? 'healthy' : nodeMismatch || accessExpired || !nodeOnline() || panelState === 'offline' ? 'offline' : !owned ? 'limited' : 'pending';
   $('connection-overview').dataset.state = overviewState;
   if ($('connection-summary').textContent !== label) $('connection-summary').textContent = label;
-  const overviewNote = nodeMismatch ? '入口节点已切换，请刷新页面连接新节点。' : accessExpired ? '请重新验证访问，服务器上的既有任务继续运行。' : !navigator.onLine || panelState === 'offline' ? '正在等待网络恢复，服务器上的既有任务继续运行。' : !owned ? '画面访问与文件、映射服务分别授权，已有映射不受影响。' : overviewState === 'healthy' ? '当前会话可用。画面、输入和文件分别显示各自使用的通道。' : views.active.state === 'reconnecting' ? '正在恢复画面连接，状态恢复前请勿重复提交操作。' : '请查看下方会话信息；后台服务详情可展开查看。';
+  const overviewNote = nodeMismatch ? '入口节点已切换，请刷新页面连接新节点。' : accessExpired ? '请重新验证访问，服务器上的既有任务继续运行。' : !nodeOnline() || panelState === 'offline' ? '正在等待网络恢复，服务器上的既有任务继续运行。' : !owned ? '画面访问与文件、映射服务分别授权，已有映射不受影响。' : overviewState === 'healthy' ? '当前会话可用。画面、输入和文件分别显示各自使用的通道。' : views.active.state === 'reconnecting' ? '正在恢复画面连接，状态恢复前请勿重复提交操作。' : '请查看下方会话信息；后台服务详情可展开查看。';
   if ($('connection-summary-note').textContent !== overviewNote) $('connection-summary-note').textContent = overviewNote;
   renderConnectionNotice();
   const route = views.active.state === 'connected' && views.active.transport === 'direct' ? views.active.network : null;
@@ -735,7 +736,7 @@ function renderConnection() {
     $('diag-peer').textContent = service.route ? `${endpoint(service.route.local)} ↔ ${endpoint(service.route.remote)}` : '—';
     $('diag-input-transport').textContent = '当前账号无桌面输入权限';
   }
-  const latencyActive = loggedIn && !accessExpired && !document.hidden && navigator.onLine && (!owned || views.active.state === 'connected');
+  const latencyActive = loggedIn && !accessExpired && !document.hidden && nodeOnline() && (!owned || views.active.state === 'connected');
   const httpsLatency = needsRelayProbe();
   const rttMs = !latencyActive ? null : !owned && serviceLink.ready ? serviceLink.rttMs : httpsLatency ? relayLatency.value : owned ? views.active.latency.value : null;
   $('diag-latency').textContent = rttMs !== null ? `${rttMs} ms` : latencyActive ? '检测中…' : '—';
@@ -755,7 +756,7 @@ function renderConnection() {
   } else if (accessExpired) {
     overlay('访问验证已过期', '刷新页面完成外层访问验证，然后返回原来的工作会话。');
     $('access-refresh-button').hidden = false;
-  } else if (!navigator.onLine || panelState === 'offline') {
+  } else if (!nodeOnline() || panelState === 'offline') {
     if (views.active.state !== 'connected') overlay('等待网络恢复', '连接恢复后会继续原来的会话。未确认成功的输入不会自动重发。');
     else $('desktop-overlay').hidden = true;
   } else if (!owned && permissions.role === 'temporary') overlay('临时访问', '可查看连接状态、上传和下载共享文件，以及查看管理员开放的助手 key。临时账号不能修改映射规则。');
@@ -823,6 +824,7 @@ async function loadDiagnostics() {
   }
 }
 function expireAccess() {
+  setNodeReachable(false);
   accessExpired = true;
   serviceLink.stop();
   hideWorkspacePanels();
@@ -909,6 +911,7 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
   if (!signal?.aborted && response.status === 401 && path !== '/api/login') showLogin(loggedIn ? '登录已过期，请重新登录' : '');
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalidResponse();
   if (data.code === 'node_changed') {
+    setNodeReachable(false);
     nodeMismatch = accessExpired = true; owned = false; serviceLink.stop(); stopPolling(); stopFrame(); stopDiagnostics(); renderConnection();
   }
   if (!response.ok) {
@@ -1049,6 +1052,7 @@ function stopPolling() {
   pollController = null;
 }
 function showLogin(message = '') {
+  setNodeReachable(false);
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   cachedResumePending = cachedViewReset = false;
   finishHintProbe();
@@ -1102,7 +1106,7 @@ function standbyTarget() {
 }
 function sendStandbyPreferences() {
   const entry = views.standby; if (!entry || !owned) return;
-  entry.element.contentWindow.postMessage({ type: 'codex-desktop-options', frame: String(entry.epoch), standby: true,
+  entry.element.contentWindow.postMessage({ type: 'codex-desktop-options', reachableDespiteOffline: !navigator.onLine && nodeOnline(), frame: String(entry.epoch), standby: true,
     // Load modules alongside the active viewer, but admit a new standby stream
     // only after the active connection. Its initial offer keeps priority.
     rtc: { ...rtcConfig, hints: directHints.value }, ...(views.active.state === 'connected' ? { csrf } : {}), zoom: displayPreferences.zoom, pan: displayPreferences.pan, networkDebug: displayPreferences.networkDebug,
@@ -1209,8 +1213,9 @@ async function poll() {
     if (!loggedIn || pollController !== controller) return;
     // Cached returns use HTTPS until authentication, node scope and ownership
     // have been checked. No viewer or service capability can bypass this gate.
+    const validStatus = typeof state.mine === 'boolean' && typeof state.desktop?.ready === 'boolean' && typeof state.controls?.available === 'boolean';
     if (cachedResumePending) {
-      if (typeof state.mine !== 'boolean' || typeof state.desktop?.ready !== 'boolean' || typeof state.controls?.available !== 'boolean') throw Error('会话状态响应不完整，输入继续暂停');
+      if (!validStatus) throw Error('会话状态响应不完整，输入继续暂停');
       cachedResumePending = false; workspaceInitialized = true;
     }
     let mine = state.mine;
@@ -1229,6 +1234,9 @@ async function poll() {
     panelState = 'online';
     desktopReady = state.desktop.ready === true;
     controlsState = state.controls || { available: false, maintenance: false, inputBusy: false };
+    // Reuse the authenticated poll. A loaded shell or an unverified login
+    // response alone must never wake a viewer after a network loss.
+    if (setNodeReachable(validStatus && !document.hidden && !controller.signal.aborted)) serviceLink.wake();
     scheduleViewport();
     // Restore pre-existing helper feedback once. Later local attempts report
     // their own results; a mode change must not reclassify them as new history.
@@ -1249,6 +1257,7 @@ async function poll() {
     renderConnection();
   } catch (error) {
     if (loggedIn && pollController === controller) {
+      if (setNodeReachable(false)) serviceLink.wake();
       if (!(views.active.transport === 'direct' && views.active.panelReady && [409, 429].includes(error.status))) panelState = 'offline';
       renderConnection();
     }
@@ -1332,7 +1341,7 @@ function confirmationValid(pending) {
   if (['terminal-open', 'terminal-close'].includes(pending.kind) && !terminalCatalog.some(item => item.id === pending.body?.terminalId && item.token === pending.body.terminalToken && item.supported)) return false;
   if (pending.kind === 'terminal-create' && !hasTerminalCapacity()) return false;
   if (['terminal-open', 'terminal-create', 'terminal-close'].includes(pending.kind)) return canManageTerminals() && !inputComposing && !views.active.composing;
-  return pending.kind === 'reconnect' ? panelState === 'online' && navigator.onLine && !maintenancePending && !controlsState.maintenance : !inputBusy && canInput(focused);
+  return pending.kind === 'reconnect' ? panelState === 'online' && nodeOnline() && !maintenancePending && !controlsState.maintenance : !inputBusy && canInput(focused);
 }
 function closeConfirmation() {
   confirmation = null;
@@ -1514,7 +1523,7 @@ async function terminalRequest(body, { waitForView = false } = {}) {
       // One admitted navigation, no command sent yet. Reuse the existing
       // request's cancellation and deadline; never queue or replay a focus.
       const deadline = performance.now() + 1500;
-      const current = () => generation === uiGeneration && terminalController === controller && views.active.epoch === expectedFrame && loggedIn && owned && !accessExpired && !document.hidden && !pageLeaving && navigator.onLine && !terminalMode() && !controller.signal.aborted;
+      const current = () => generation === uiGeneration && terminalController === controller && views.active.epoch === expectedFrame && loggedIn && owned && !accessExpired && !document.hidden && !pageLeaving && nodeOnline() && !terminalMode() && !controller.signal.aborted;
       while (current() && (inputPaused() || views.active.state !== 'connected' || !views.active.panelCapabilitiesKnown) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
       if (!current() || inputPaused() || views.active.state !== 'connected' || !views.active.panelCapabilitiesKnown) throw Object.assign(Error('桌面待命连接尚未就绪，打开未发送；请稍后重新点击目标标签'), { outcome: 'rejected' });
     }
@@ -1839,7 +1848,7 @@ $('clear-direct-hints').addEventListener('click', () => {
 });
 for (const id of ['access-refresh-button', 'login-refresh-button']) $(id).addEventListener('click', () => leaveWorkspace('refresh'));
 function clipboardAccess() {
-  return loggedIn && owned && !accessExpired && navigator.onLine && panelState === 'online' && !inputPaused();
+  return loggedIn && owned && !accessExpired && nodeOnline() && panelState === 'online' && !inputPaused();
 }
 function clipboardOpen() { return workspacePanels.active === 'input' && inputDirection === 'receive' && !terminalOnly; }
 function setInputDirection(direction, focus = false) {
@@ -2011,7 +2020,7 @@ window.addEventListener('message', event => {
   if (offerBridge.message(entry, event.data)) return;
   if (entry === views.standby) { receiveStandby(event.data); return; }
   if (event.data.type === 'codex-file-pressure') {
-    if (entry.state === 'connected' && !entry.paused && !document.hidden && navigator.onLine) serviceLink.files?.notePressure();
+    if (entry.state === 'connected' && !entry.paused && !document.hidden && nodeOnline()) serviceLink.files?.notePressure();
     return;
   }
   const wasReady = entry.panelReady;
@@ -2113,7 +2122,7 @@ document.addEventListener('fullscreenchange', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (loggedIn) recordConnection('network-change', { reason: document.hidden ? 'hidden' : 'visible' }, displayPreferences.mode);
-  if (document.hidden) connectionTrace.flush();
+  if (document.hidden) { connectionTrace.flush(); setNodeReachable(false); }
   syncScreenLock(); if (!document.hidden) void poll(); else { views.active.latency.clear(); shortcutMenu.close(); closeConfirmation(); } renderConnection();
 });
 createWorkspaceLifetime(window, { features: [fileWorkbench, clipboardUI], onHide(event) {
@@ -2152,7 +2161,7 @@ createWorkspaceLifetime(window, { features: [fileWorkbench, clipboardUI], onHide
 accessUI = createAccessUI({ api, allowed: () => loggedIn && owned && permissions.role !== 'temporary' && !accessExpired,
   canUnlock: () => loggedIn && permissions.canClaim && !accessExpired, needsUnlock: () => permissions.requiresUnlock,
   lockEnabled: () => permissions.screenLockEnabled, claim, changed: updateAccess, activity: () => { renderInputControls(); scheduleViewport(); }, toast });
-forwardingUI = createForwardUI({ api, hints: () => directHints.value, allowed: () => loggedIn && !accessExpired && navigator.onLine && panelState === 'online',
+forwardingUI = createForwardUI({ api, hints: () => directHints.value, allowed: () => loggedIn && !accessExpired && nodeOnline() && panelState === 'online',
   prepareDownloads: () => { if (serviceProtocol !== 1 || !rtcConfig?.webrtc) return false; serviceLink.start(); return serviceLink.state.issue === 'connecting' || serviceLink.transport?.features?.helperDownloadsProtocol === 1; },
   downloadClient: () => serviceLink.helperFiles, downloadRoute: () => serviceLink.state.route, saveDownload: saveDirectFile,
   capabilities: () => ({ manageDevices: permissions.canManageHelpers, viewHelperKeys: permissions.canViewHelperKeys, temporary: permissions.role === 'temporary' }) });

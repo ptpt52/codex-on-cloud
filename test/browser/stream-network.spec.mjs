@@ -1,3 +1,4 @@
+import { openInput } from './ui.mjs';
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.mjs';
 
@@ -273,4 +274,63 @@ for (const phase of ['drain', 'prepared', 'committed']) for (const hint of phase
     expect(await page.evaluate(() => window.handoffPeers.length)).toBe(1);
     expect(app.terminalConnections).toBe(1); expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]); expect(app.managementStats.restarts).toBe(0);
   } finally { releaseOffer(); await page.evaluate(() => window.handoffClient?.close()).catch(() => {}); await app.close(); }
+});
+
+for (const mode of ['terminal', 'desktop']) test(`a verified node opens the ${mode} when the browser reports offline from startup`, async ({ page }) => {
+  const app = await fixture({ rfb: true, seamless: true, fastConnect: true, webrtc: true });
+  try {
+    await page.addInitScript(mode => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      if (window === parent) localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode }));
+    }, mode);
+    await page.goto(app.config.origin);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toHaveText(mode === 'terminal' ? '终端在线' : '桌面在线');
+    expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+    await expect(page.locator('#diag-transport')).toContainText('WebRTC', { timeout: 15000 });
+    expect(mode === 'terminal' ? app.terminalConnections : app.vncConnections).toBe(1);
+    expect(app.terminalInputs).toEqual([]);
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
+
+test('a stale offline hint needs a fresh state check after loss and never replays input', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', seamless: false, webrtc: false });
+  try {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }));
+    let reachable = false, failures = 0;
+    await page.route('**/api/state', route => {
+      if (reachable) return route.continue();
+      failures++;
+      return route.abort('internetdisconnected');
+    });
+    await page.goto(app.config.origin);
+    await page.locator('#password').fill(app.config.password);
+    await page.locator('#login-button').click();
+    const status = page.locator('#connection-status'), send = page.locator('#paste-button');
+    await expect.poll(() => failures).toBeGreaterThan(0);
+    await expect(status).toHaveText('等待网络');
+    await expect(send).toBeDisabled();
+    expect(app.terminalConnections).toBe(0);
+    reachable = true;
+    await expect(status).toHaveText('终端在线', { timeout: 10000 });
+    await expect(send).toBeEnabled();
+    await openInput(page);
+    await page.locator('[data-key="Enter"]').click();
+    await expect.poll(() => app.terminalInputs.map(value => value.text)).toEqual(['\r']);
+    reachable = false;
+    const before = failures;
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(status).toHaveText('等待网络');
+    await expect(send).toBeDisabled();
+    await expect.poll(() => failures, { timeout: 8000 }).toBeGreaterThan(before);
+    await expect(send).toBeDisabled();
+    reachable = true;
+    await expect(status).toHaveText('终端在线', { timeout: 10000 });
+    await expect(send).toBeEnabled();
+    expect(app.terminalConnections).toBe(1);
+    expect(app.terminalInputs.map(value => value.text)).toEqual(['\r']);
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
 });

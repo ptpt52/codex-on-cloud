@@ -5,7 +5,7 @@ import { rtcRouteKind } from '/rtc-stats.js';
 import { TERMINAL_IDS } from '/terminal-slots.js';
 import { createRoundTrip, createHeartbeatPolicy } from '/health.js';
 import { nodeURL } from '/node-scope.js';
-import { createRTCNetworkRefresh, createRTCRecheck } from '/rtc-recheck.js';
+import { createRTCNetworkRefresh, createRTCRecheck, nodeOnline } from '/rtc-recheck.js';
 
 const CHUNK = 12 * 1024, integer = n => Number.isSafeInteger(n) && n >= 0 && n <= 2 ** 40;
 const encode = bytes => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
@@ -70,7 +70,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     // rendering and its acknowledgments cannot keep the terminal busy forever.
     const deadline = performance.now() + 1500, { peer, signal } = pending;
     while (targetPending === pending && !pending.sent) {
-      if (ended || active !== peer || peer.gone || !peer.writable() || document.hidden || !navigator.onLine || signal?.aborted || !canSwitchTarget()) {
+      if (ended || active !== peer || peer.gone || !peer.writable() || document.hidden || !nodeOnline() || signal?.aborted || !canSwitchTarget()) {
         cancelTarget(switchBusy('当前操作或连接已变化，切换未发送；准备好后请再点目标终端')); return;
       }
       if (performance.now() >= deadline) {
@@ -182,7 +182,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     if (peer.timer && peer.due <= due) return;
     clearTimeout(peer.timer);
     peer.timer = undefined; peer.due = due;
-    if (!document.hidden && navigator.onLine && !peer.gone && !ended && !peer.ping) peer.timer = setTimeout(() => { peer.timer = undefined; ping(peer); }, delay);
+    if (!document.hidden && nodeOnline() && !peer.gone && !ended && !peer.ping) peer.timer = setTimeout(() => { peer.timer = undefined; ping(peer); }, delay);
   }
   function awaitTargetSync(peer) {
     clearTimeout(peer.syncTimer);
@@ -295,7 +295,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
         epoch = value.epoch; active = peer; lastPath = peer.kind; peer.epoch = epoch; inputAck = value.input; inputSizes.clear(); inputBytes = 0;
         // A committed switch may finish after backgrounding. Keep its result,
         // but require a fresh foreground echo before admitting more input.
-        if (document.hidden || !navigator.onLine) peer.heartbeatPaused = true;
+        if (document.hidden || !nodeOnline()) peer.heartbeatPaused = true;
         heldOutput = []; heldBytes = 0;
         clearTimeout(recoveryTimer); recoveryTimer = undefined;
         const waiter = peer.wait; peer.wait = undefined; claiming = false;
@@ -334,14 +334,14 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     } catch { lost(peer); }
   }
   async function activate(peer, planned = false, allowed = () => true) {
-    if (ended || peer.gone || !peer.ready || active === peer || document.hidden || !navigator.onLine || !allowed()) return false;
+    if (ended || peer.gone || !peer.ready || active === peer || document.hidden || !nodeOnline() || !allowed()) return false;
     if (targetPending || claiming || transitioning || creating() || peer.syncing || peer.health.suspect) {
       waiting(targetPending || peer.syncing ? 'target-switch' : peer.health.suspect ? 'heartbeat-suspect' : 'handoff-busy', { path: peer.kind, ...inputProgress() }); return false;
     }
     transitioning = true;
     const controller = activationController = new AbortController(), signal = controller.signal;
     let approved = false, heldPeer, handoff, committing = false; const wasOpened = opened, previous = active;
-    const eligible = () => !signal.aborted && !ended && !peer.gone && peer.writable() && active === previous && !document.hidden && navigator.onLine && allowed();
+    const eligible = () => !signal.aborted && !ended && !peer.gone && peer.writable() && active === previous && !document.hidden && nodeOnline() && allowed();
     try {
       if (planned) {
         if (!idle()) { waiting(waitReason(), { path: peer.kind }); return false; }
@@ -423,16 +423,16 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
   function peerFor(kind, send, close, buffered, deferred = false, writable = () => true) {
     const peer = { kind, startedAt: performance.now(), progressAt: -Infinity, send, close, buffered, writable, ready: false, gone: false, epoch: 0, nonce: 0, ping: 0, latency: createRoundTrip(), health: createHeartbeatPolicy(), quality: createPathQuality(), qualityWins: 0, qualityVote: 0 };
     peer.interaction = createInteractionObserver(() => {
-      if (!document.hidden && navigator.onLine && !isPaused && !claiming && !targetPending)
+      if (!document.hidden && nodeOnline() && !isPaused && !claiming && !targetPending)
         parent.postMessage({ type: 'codex-file-pressure', frame }, location.origin);
     });
     if (!deferred) peer.startTimer = setTimeout(() => lost(peer), 12000); peers.set(kind, peer); return peer;
   }
   function ensureRelay() {
-    if (ended || peers.has('relay') || relayTimer || document.hidden || !navigator.onLine) return;
+    if (ended || peers.has('relay') || relayTimer || document.hidden || !nodeOnline()) return;
     relayTimer = setTimeout(() => {
       relayTimer = undefined;
-      if (ended || peers.has('relay') || document.hidden || !navigator.onLine) return;
+      if (ended || peers.has('relay') || document.hidden || !nodeOnline()) return;
       const url = new URL('/session/connect', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       for (const [key, value] of Object.entries({ viewer, streamId: id, mode: terminal ? 'terminal' : 'desktop', ...(standby ? { standby: '1' } : {}), ...(terminal || {}) })) url.searchParams.set(key, value);
       trace('relay-start', { path: 'relay' });
@@ -444,7 +444,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     }, opened ? relayDelay : 0);
   }
   function scheduleDirect(delay = probeDelay) {
-    if (ended || recheck.running || directHalted || targetPending || directController || peers.has('direct') || !canTryDirect() || document.hidden || !navigator.onLine || active?.kind === 'direct') return;
+    if (ended || recheck.running || directHalted || targetPending || directController || peers.has('direct') || !canTryDirect() || document.hidden || !nodeOnline() || active?.kind === 'direct') return;
     const wait = directExpedited ? Math.max(Math.min(delay, 1000), routes.networkWait()) : Math.max(delay, routes.remaining()), due = performance.now() + wait;
     if (directTimer && directDue <= due) return;
     clearTimeout(directTimer); directDue = due;
@@ -452,7 +452,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     directTimer = setTimeout(() => { directTimer = undefined; void connectDirect(); }, wait);
   }
   async function promote(peer) {
-    if (ended || targetPending || peer.gone || peer.syncing || peer.health.suspect || peer.promoting || active === peer || document.hidden || !navigator.onLine) return;
+    if (ended || targetPending || peer.gone || peer.syncing || peer.health.suspect || peer.promoting || active === peer || document.hidden || !nodeOnline()) return;
     peer.promoting = true;
     try {
       const previous = active;
@@ -494,7 +494,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
     }
   }
   async function connectDirect(prepared) {
-    if (ended || directHalted || targetPending || directController || peers.has('direct') || document.hidden || !navigator.onLine || !canTryDirect()) return;
+    if (ended || directHalted || targetPending || directController || peers.has('direct') || document.hidden || !nodeOnline() || !canTryDirect()) return;
     lastWaitReason = ''; trace('direct-start', { path: 'direct', attempt: directAttempts + 1 });
     const expedited = directExpedited; directExpedited = false;
     if (expedited) routes.networkProbeStarted();
@@ -582,8 +582,8 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
   function wake(event) {
     if (ended) return;
     networkRefresh.wake(event);
-    trace('network-change', { reason: document.hidden ? 'hidden' : !navigator.onLine ? 'offline' : event?.type === 'visibilitychange' ? 'visible' : event?.type === 'online' ? 'online' : 'changed' });
-    if (document.hidden || !navigator.onLine) {
+    trace('network-change', { reason: document.hidden ? 'hidden' : !nodeOnline() ? 'offline' : event?.type === 'visibilitychange' ? 'visible' : event?.type === 'online' ? 'online' : 'changed' });
+    if (document.hidden || !nodeOnline()) {
       activationController?.abort();
       if (committingPeer) committingPeer.heartbeatPaused = true;
       recheck.cancel();
@@ -596,7 +596,7 @@ export function createStreamClient({ viewer, csrf, terminal, standby = false, bo
       // The browser's connectivity hint can describe its default route while
       // an established LAN/VPN peer still works. Suspend admission until a
       // fresh foreground echo; native close/ICE events still retire dead paths.
-      if (!navigator.onLine && active) { active.heartbeatPaused = true; pause(true); }
+      if (!nodeOnline() && active) { active.heartbeatPaused = true; pause(true); }
       return;
     }
     for (const peer of peers.values()) if (peer.ready && !peer.ping) heartbeat(peer, 250);

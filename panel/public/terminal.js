@@ -11,7 +11,7 @@ import { routePolicy, STABLE_ROUTE } from '/transport-policy.js';
 import { createStreamClient } from '/desktop/stream-client.js';
 import { createPanelBridge } from '/control.js';
 import { rtcHints } from '/rtc-hints.js';
-import { createRTCRecheck } from '/rtc-recheck.js';
+import { createRTCRecheck, nodeOnline, setNodeReachable } from '/rtc-recheck.js';
 import { terminalPaste } from '/terminal-input.js';
 import { appleTouchInput, attachRetainedTerminal } from '/retained-input.js';
 import { TERMINAL_WHEEL_MODES } from '/browser-preferences.js';
@@ -55,7 +55,7 @@ const panelBridge = createPanelBridge({ frame, current: () => socket, connected:
   attachmentState: () => !ready && socket?.attachmentState === 'ready' ? 'attaching' : socket?.attachmentState,
   canSwitch: () => (ready || sessionConnected()) && !blocked && !switching && !streamPaused && targetInputIdle() });
 const reportNetwork = () => {
-  const rttMs = ready && !streamPaused && !document.hidden && navigator.onLine ? socket?.session ? socket.rttMs : health?.rttMs ?? null : null;
+  const rttMs = ready && !streamPaused && !document.hidden && nodeOnline() ? socket?.session ? socket.rttMs : health?.rttMs ?? null : null;
   parent.postMessage({ type: 'codex-transport', frame, details: networkDetails, rttMs, issue: directIssue }, location.origin);
 };
 function directFailure(reason) { directIssue = reason; reportNetwork(); }
@@ -73,7 +73,7 @@ function inputNotice(text) {
   noticeTimer = setTimeout(() => { status.hidden = true; }, 5000);
 }
 function nativeInputAllowed() {
-  return ready && !blocked && !busy && !standby && !switching && !streamPaused && (!pending || pending.native) && !history?.reviewing && !document.hidden && navigator.onLine;
+  return ready && !blocked && !busy && !standby && !switching && !streamPaused && (!pending || pending.native) && !history?.reviewing && !document.hidden && nodeOnline();
 }
 function finish(value, error) {
   if (!pending) return;
@@ -87,7 +87,7 @@ function finish(value, error) {
     error: error ? { message: error.message || '终端操作结果未知', outcome: error.outcome || 'unknown' } : undefined }, location.origin);
 }
 function send(value) {
-  if (!ready || switching || !navigator.onLine || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 64 * 1024 || sequence >= 2147483647) return false;
+  if (!ready || switching || !nodeOnline() || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 64 * 1024 || sequence >= 2147483647) return false;
   try { socket.send(JSON.stringify({ ...value, id: ++sequence })); return sequence; } catch { return false; }
 }
 function finishHistory(error, value) {
@@ -96,7 +96,7 @@ function finishHistory(error, value) {
   error ? current.reject(error) : current.resolve(value);
 }
 function historyChunk(offset, signal, timeout) {
-  if (signal.aborted || historyPending || !ready || blocked || busy || switching || pending || document.hidden || !navigator.onLine) return Promise.reject(new Error('当前连接或输入忙碌，请稍后重试'));
+  if (signal.aborted || historyPending || !ready || blocked || busy || switching || pending || document.hidden || !nodeOnline()) return Promise.reject(new Error('当前连接或输入忙碌，请稍后重试'));
   if (offset === 0 && performance.now() - historyFetchAt < 1000) return Promise.reject(new Error('请稍后再补取历史'));
   return new Promise((resolve, reject) => {
     const styled = historyStyles, id = send({ type: 'history', offset, limit: HISTORY_BYTES, ...(styled ? { styled: true } : {}) }); if (!id) return reject(new Error('历史暂不可读取'));
@@ -310,7 +310,7 @@ function createTerminal() {
   host.replaceChildren();
   term = new Terminal({ fontSize, fontFamily: 'ui-monospace, "Noto Sans Mono CJK SC", monospace', scrollback: historyRows, overviewRuler: { width: scrollbarWidth() },
     scrollOnUserInput: false, scrollOnEraseInDisplay: false,
-    cursorBlink: true, allowProposedApi: true, disableStdin: blocked || busy || !ready || document.hidden || !navigator.onLine,
+    cursorBlink: true, allowProposedApi: true, disableStdin: blocked || busy || !ready || document.hidden || !nodeOnline(),
     theme: { ...TERMINAL_THEME, overviewRulerBorder: TERMINAL_THEME.background } });
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(host); term.onData(raw);
   const reportInputFocus = () => parent.postMessage({ type: 'codex-terminal-input-focus', frame }, location.origin);
@@ -347,7 +347,7 @@ function createTerminal() {
   terminalSelection = createTerminalSelection(current);
   // Applications never write or read the browser clipboard through OSC 52.
   current.parser.registerOscHandler(52, () => true);
-  history = createTerminalHistory(term, host, { allowed: () => ready && !blocked && !busy && !switching && !streamPaused && !pending && !document.hidden && navigator.onLine,
+  history = createTerminalHistory(term, host, { allowed: () => ready && !blocked && !busy && !switching && !streamPaused && !pending && !document.hidden && nodeOnline(),
     wheelMode, composing: () => composing,
     nativeWheel: () => paneWheel !== false && sgrMouse && !['none', 'x10'].includes(current.modes.mouseTrackingMode),
     read: readHistory,
@@ -369,14 +369,14 @@ function createTerminal() {
   size();
 }
 function inputState() {
-  if (blocked || busy || switching || streamPaused || !ready || history?.reviewing || document.hidden || !navigator.onLine) terminalSelection?.cancel();
-  if (term) { term.options.disableStdin = blocked || busy || switching || streamPaused || !ready || document.hidden || !navigator.onLine; if (term.textarea) term.textarea.readOnly = history?.reviewing === true; }
+  if (blocked || busy || switching || streamPaused || !ready || history?.reviewing || document.hidden || !nodeOnline()) terminalSelection?.cancel();
+  if (term) { term.options.disableStdin = blocked || busy || switching || streamPaused || !ready || document.hidden || !nodeOnline(); if (term.textarea) term.textarea.readOnly = history?.reviewing === true; }
   history?.update();
   retainedTerminal?.update();
 }
 function reconnectLater(delay) {
   clearTimeout(retry); retry = undefined;
-  if (!stopped && navigator.onLine && !document.hidden) retry = setTimeout(connect, delay);
+  if (!stopped && nodeOnline() && !document.hidden) retry = setTimeout(connect, delay);
 }
 function retire(current, delay = retryDelay) {
   if (!current || socket !== current) return;
@@ -390,13 +390,13 @@ function retire(current, delay = retryDelay) {
   clearTimeout(connectingTimer); connectingTimer = undefined;
   finish(null, { outcome: 'unknown' }); inputState(); controlState(); report('disconnected');
   finishHistory(new Error('连接已中断，历史读取不会自动重试'));
-  message(navigator.onLine ? '终端连接已断开，任务继续运行。正在重新连接；已发送输入不会重发。' : '等待网络恢复。原终端任务继续运行，已发送输入不会重发。');
+  message(nodeOnline() ? '终端连接已断开，任务继续运行。正在重新连接；已发送输入不会重发。' : '等待网络恢复。原终端任务继续运行，已发送输入不会重发。');
   current.close();
   if (delay !== null) { reconnectLater(delay); retryDelay = Math.min(8000, retryDelay * 2); }
 }
 async function connect() {
   clearTimeout(retry); retry = undefined;
-  if (stopped || socket || candidateController || !csrf || !navigator.onLine || document.hidden) return;
+  if (stopped || socket || candidateController || !csrf || !nodeOnline() || document.hidden) return;
   message('正在连接原有终端…'); report('connecting');
   if (streamEnabled) {
     streamClient = createStreamClient({ viewer, trace, standby: new URLSearchParams(location.search).get('standby') === '1', csrf, terminal: { terminalId, terminalToken }, bootstrap: () => rtcConfig && ({ ...rtcConfig, csrf }), targetIdle,
@@ -419,17 +419,17 @@ async function connect() {
     try {
       candidate = await makeCandidate(controller); if (!candidate) throw new Error('直连未就绪');
       await candidate.start(); await candidate.ping();
-      if (controller.signal.aborted || stopped || document.hidden || !navigator.onLine) throw new Error('连接已取消');
+      if (controller.signal.aborted || stopped || document.hidden || !nodeOnline()) throw new Error('连接已取消');
       await candidate.activate();
       if (controller.signal.aborted || stopped) throw new Error('连接已取消');
       attachSocket(candidate.socket); candidate.attach(); return;
     } catch {
       candidate?.close();
-      if (controller.signal.aborted) { if (!stopped && !document.hidden && navigator.onLine) reconnectLater(0); return; }
+      if (controller.signal.aborted) { if (!stopped && !document.hidden && nodeOnline()) reconnectLater(0); return; }
       directFailed = true; if (!directIssue) directFailure('negotiation');
     } finally { if (candidateController === controller) candidateController = null; }
   } else if (!canTryDirect() && !directIssue) directFailure('unsupported');
-  if (stopped || document.hidden || !navigator.onLine) return;
+  if (stopped || document.hidden || !nodeOnline()) return;
   const url = new URL('/terminal/connect', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   for (const [key, value] of Object.entries({ viewer, terminalId, terminalToken })) url.searchParams.set(key, value);
   attachSocket(new WebSocket(nodeURL(url)));
@@ -490,7 +490,7 @@ function attachSocket(current) {
         if (socket !== current || current.readyState !== WebSocket.OPEN || current.bufferedAmount > 64 * 1024) return false;
         current.send(JSON.stringify({ type: 'health', nonce })); return true;
       }, () => { if (socket === current) { if (current.direct) directFailure('heartbeat'); if (current.session) current.reconnect(); else retire(current, 0); } });
-      if (!document.hidden && navigator.onLine) health.start();
+      if (!document.hidden && nodeOnline()) health.start();
       return;
     }
     if (value.type === 'health' && ready) { health?.receive(value.nonce); reportNetwork(); void refreshNetwork(); return; }
@@ -561,7 +561,7 @@ function stopProbe() {
   candidateController?.abort(); switchApproval?.finish(false);
 }
 function scheduleProbe(delay = probeDelay, network = false) {
-  if (!needsProbe() || candidateController || document.hidden || !navigator.onLine) return;
+  if (!needsProbe() || candidateController || document.hidden || !nodeOnline()) return;
   if (probeTimer !== undefined && (!network || probeNetworkCheck)) return;
   clearTimeout(probeTimer); probeNetworkCheck = network;
   probeTimer = setTimeout(() => { probeTimer = undefined; probeNetworkCheck = false; void probeDirect(); }, fastConnect ? Math.max(delay, routes.remaining()) : delay);
@@ -581,7 +581,7 @@ function recoverSwitch(previous, version) {
   // activate may have retired the old writer before its reply was lost.
   // Its close event was suppressed during the handoff; recover it explicitly.
   if (previous.readyState !== WebSocket.OPEN) retire(previous, 0);
-  else if (ready && !document.hidden && navigator.onLine) health?.wake();
+  else if (ready && !document.hidden && nodeOnline()) health?.wake();
 }
 function prepareSwitch(signal) {
   return new Promise(resolve => {
@@ -601,7 +601,7 @@ function waitStable(signal) {
   });
 }
 async function probeDirect() {
-  if (!needsProbe() || candidateController || document.hidden || !navigator.onLine) return;
+  if (!needsProbe() || candidateController || document.hidden || !nodeOnline()) return;
   if (!idleForSwitch()) { scheduleProbe(5000); return; }
   const controller = candidateController = new AbortController(), previous = socket, currentEpoch = epoch;
   let candidate, requested = false, promoted = false;
@@ -610,7 +610,7 @@ async function probeDirect() {
     await candidate.start(); await candidate.ping(); await waitStable(controller.signal); await candidate.ping();
     if (!needsProbe() || epoch !== currentEpoch || socket !== previous || !idleForSwitch() || controller.signal.aborted) return;
     requested = true;
-    if (!await prepareSwitch(controller.signal) || epoch !== currentEpoch || socket !== previous || stopped || document.hidden || !navigator.onLine || controller.signal.aborted || !nativeIdle() || pending || history?.reviewing) return;
+    if (!await prepareSwitch(controller.signal) || epoch !== currentEpoch || socket !== previous || stopped || document.hidden || !nodeOnline() || controller.signal.aborted || !nativeIdle() || pending || history?.reviewing) return;
     switching = true; switchingFrom = previous; health?.suspend(); inputState();
     await candidate.activate();
     if (epoch !== currentEpoch || socket !== previous || stopped || controller.signal.aborted) return;
@@ -632,7 +632,7 @@ const legacyRecheck = createRTCRecheck({
   replace: async (candidate, signal, commit) => {
     const previous = socket, version = epoch; let adopted = false;
     try {
-      if (!await prepareSwitch(signal) || socket !== previous || epoch !== version || stopped || document.hidden || !navigator.onLine || !nativeIdle() || signal.aborted) return;
+      if (!await prepareSwitch(signal) || socket !== previous || epoch !== version || stopped || document.hidden || !nodeOnline() || !nativeIdle() || signal.aborted) return;
       switching = true; switchingFrom = previous; health?.suspend(); inputState();
       // The old path may already be closed when activation is confirmed.
       // Keep the candidate through soft cancellation under its RPC deadline.
@@ -658,6 +658,7 @@ window.addEventListener('message', event => {
   if (value?.type === 'codex-direct-approved' && value.frame === frame && switchApproval?.id === value.id) { switchApproval.finish(value.allowed === true); return; }
   if (value?.type === 'codex-desktop-options') {
     if (value.frame !== frame) return;
+    const reachabilityChanged = setNodeReachable(value.reachableDespiteOffline);
     networkDebug = value.networkDebug === true;
     if (value.rtc && typeof value.rtc.webrtc === 'boolean' && typeof value.rtc.rtcStunUrl === 'string' && value.rtc.rtcStunUrl.length <= 256) {
       try { rtcConfig = { webrtc: value.rtc.webrtc, rtcTrickle: value.rtc.rtcTrickle === 1 ? 1 : 0, rtcAnswerTrickle: value.rtc.rtcAnswerTrickle === 1 ? 1 : 0, rtcStunUrl: value.rtc.rtcStunUrl, rtcIceServers: rtcIceServers(value.rtc), rtcIceExpiresAt: value.rtc.rtcIceExpiresAt, hints: rtcHints(value.rtc.hints) }; } catch {}
@@ -677,6 +678,7 @@ window.addEventListener('message', event => {
     }
     inputState();
     if (typeof value.csrf === 'string' && value.csrf.length <= 256 && value.csrf && !csrf) { csrf = value.csrf; connect(); }
+    if (reachabilityChanged) resume();
     size(); return;
   }
   if (value?.frame !== frame || !Number.isSafeInteger(value.id)) return;
@@ -684,7 +686,7 @@ window.addEventListener('message', event => {
   if (value.type !== 'codex-control-request') return;
   const body = value.body;
   let error;
-  if (!ready || blocked || switching || streamPaused || pending || history?.reviewing || document.hidden || !navigator.onLine) error = { message: '终端暂不可输入，请先回到实时画面；本次操作未发送', outcome: 'rejected' };
+  if (!ready || blocked || switching || streamPaused || pending || history?.reviewing || document.hidden || !nodeOnline()) error = { message: '终端暂不可输入，请先回到实时画面；本次操作未发送', outcome: 'rejected' };
   else if (!body || typeof body !== 'object' || Array.isArray(body)) error = { message: '终端输入参数无效', outcome: 'rejected' };
   else if (body?.terminalId && (body.terminalId !== terminalId || body.terminalToken !== terminalToken)) error = { message: '输入目标与当前终端不一致，请重新选择', outcome: 'rejected' };
   else if (!['paste', 'key'].includes(value.action)) error = { message: '该操作不通过终端通道执行', outcome: 'rejected' };
@@ -702,7 +704,7 @@ window.visualViewport?.addEventListener('resize', size);
 function resume(replaceConnecting = false) {
   inputState();
   streamClient?.wake();
-  if (stopped || document.hidden || !navigator.onLine) return;
+  if (stopped || document.hidden || !nodeOnline()) return;
   if (socket && ready) health?.wake();
   else if (socket && replaceConnecting) retire(socket, 0);
   else if (candidateController && replaceConnecting && !socket) candidateController.abort();

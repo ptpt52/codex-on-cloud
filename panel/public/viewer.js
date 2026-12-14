@@ -11,7 +11,7 @@ import { afterFirstFrame } from './first-frame.js';
 import { createFramebufferGate } from '/framebuffer-gate.js';
 import { createPanelBridge } from '/control.js';
 import { rtcHints } from '/rtc-hints.js';
-import { createRTCRecheck } from '/rtc-recheck.js';
+import { createRTCRecheck, nodeOnline, setNodeReachable } from '/rtc-recheck.js';
 import { createDesktopInput } from '/desktop-input.js';
 import { createDesktopTouchInput } from '/desktop-touch-input.js';
 
@@ -47,7 +47,7 @@ const legacyRecheck = createRTCRecheck({
   replace: async (candidate, signal, commit) => {
     const previous = rfb, version = connectionEpoch; let adopted = false;
     try {
-      if (!await prepareSwitch(signal) || rfb !== previous || connectionEpoch !== version || stopping || document.hidden || !navigator.onLine || pressedKeys.size || pressedPointers.size || pointerControls.busy || desktopInput.composing || desktopInput.busy || performance.now() - lastInteraction < 800 || signal.aborted) return;
+      if (!await prepareSwitch(signal) || rfb !== previous || connectionEpoch !== version || stopping || document.hidden || !nodeOnline() || pressedKeys.size || pressedPointers.size || pointerControls.busy || desktopInput.composing || desktopInput.busy || performance.now() - lastInteraction < 800 || signal.aborted) return;
       switching = true; switchingFrom = previous; stopHealth(); frameHold.capture(canvas);
       // Activation can retire the old viewer before its reply reaches us.
       // Soft lifecycle hints must retain this bounded, already-dispatched RPC.
@@ -88,7 +88,7 @@ function announce(state) {
   parent.postMessage({ type: 'codex-desktop', state, frame, transport: transportName }, location.origin);
 }
 function reportNetwork() {
-  const rttMs = viewing && !streamPaused && !document.hidden && navigator.onLine ? streamClient ? streamClient.socket.rttMs : transport?.health.rttMs ?? null : null;
+  const rttMs = viewing && !streamPaused && !document.hidden && nodeOnline() ? streamClient ? streamClient.socket.rttMs : transport?.health.rttMs ?? null : null;
   parent.postMessage({ type: 'codex-transport', frame, details: networkDetails, rttMs, issue: directIssue }, location.origin);
 }
 function directFailure(reason) { directIssue = reason; reportNetwork(); }
@@ -237,6 +237,7 @@ window.addEventListener('message', event => {
   }
   if (!(['fit', 'width'].includes(value.zoom) || (Number.isFinite(value.zoom) && value.zoom >= 0.1 && value.zoom <= 2)) || typeof value.pan !== 'boolean' || typeof value.blocked !== 'boolean') return;
   if (value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 0)) return;
+  const reachabilityChanged = setNodeReachable(value.reachableDespiteOffline);
   const wasStandby = preferences.standby; preferences.standby = value.standby === true;
   if (preferences.standby && !wasStandby && rfb) {
     for (const [code, keysym] of [...remoteKeys]) rfb.sendKey(keysym, code, false);
@@ -257,6 +258,7 @@ window.addEventListener('message', event => {
   frameGate?.setStandby(preferences.standby, { busy: preferences.busy });
   if (wasStandby !== preferences.standby) { lastReport = ''; reportControl(); reportNetwork(); }
   applyView();
+  if (reachabilityChanged) networkChanged();
 });
 
 // Intercept scrolling gestures before the pinned noVNC 1.7 gesture handler turns
@@ -334,11 +336,11 @@ function stopHealth() {
 function monitorDirect(delay = 3000) {
   stopHealth();
   if (streamClient) return;
-  if (stopping || !viewing || !transport || document.hidden || !navigator.onLine) return;
+  if (stopping || !viewing || !transport || document.hidden || !nodeOnline()) return;
   const current = transport, generation = healthGeneration;
   const tick = async () => {
     healthTimer = undefined;
-    if (generation !== healthGeneration || current !== transport || !viewing || stopping || document.hidden || !navigator.onLine) return;
+    if (generation !== healthGeneration || current !== transport || !viewing || stopping || document.hidden || !nodeOnline()) return;
     try {
       await current.health.ping();
       if (generation === healthGeneration && current === transport) {
@@ -346,7 +348,7 @@ function monitorDirect(delay = 3000) {
         void refreshNetwork(); healthTimer = setTimeout(tick, 3000);
       }
     } catch {
-      if (generation !== healthGeneration || current !== transport || stopping || document.hidden || !navigator.onLine) return;
+      if (generation !== healthGeneration || current !== transport || stopping || document.hidden || !nodeOnline()) return;
       // Cancel uncertain input in the parent before replacing the stream. Never replay it.
       rememberView(); stopHealth();
       directFailure('heartbeat'); networkDetails = null;
@@ -369,7 +371,7 @@ function idleForSwitch(streamHandoff = false) {
   return frameSettled && !preferences.blocked && !preferences.busy && !pressedKeys.size && !pressedPointers.size && !pointerControls.busy && !desktopInput.composing && !desktopInput.busy && !desktopInput.touch && performance.now() - lastInteraction >= 800;
 }
 function scheduleProbe(delay = probeDelay) {
-  if (probeTimer || probeController || !needsProbe() || document.hidden || !navigator.onLine) return;
+  if (probeTimer || probeController || !needsProbe() || document.hidden || !nodeOnline()) return;
   probeTimer = setTimeout(() => { probeTimer = null; void probeDirect(); }, fastConnect ? Math.max(delay, routes.remaining()) : delay);
 }
 function finishSwitch() {
@@ -413,7 +415,7 @@ function waitStable(signal) {
   });
 }
 async function probeDirect() {
-  if (!needsProbe() || document.hidden || !navigator.onLine) return;
+  if (!needsProbe() || document.hidden || !nodeOnline()) return;
   if (!idleForSwitch()) { scheduleProbe(5000); return; }
   const controller = probeController = new AbortController(), epoch = connectionEpoch, previous = rfb;
   let candidate, prepared = false, requested = false, promoted = false;
@@ -529,7 +531,7 @@ function attachViewer(direct, channel) {
   return instance;
 }
 async function connect() {
-  if (stopping || connecting || document.hidden || !navigator.onLine || !/^[a-f0-9-]{16,64}$/.test(viewer || '')) return;
+  if (stopping || connecting || document.hidden || !nodeOnline() || !/^[a-f0-9-]{16,64}$/.test(viewer || '')) return;
   if (streamEnabled && !streamCsrf) return;
   clearTimeout(retry); retry = undefined;
   rememberView(); stopHealth(); connecting = true;
@@ -589,7 +591,7 @@ for (const name of ['mousedown', 'mouseup', 'mousemove']) window.addEventListene
 window.addEventListener('blur', () => { pressedKeys.clear(); pressedPointers.clear(); lastInteraction = performance.now(); reportView(); clearTimeout(idleTimer); idleTimer = setTimeout(reportView, 850); });
 function networkChanged() {
   if (streamClient) { streamClient.wake(); return; }
-  if (document.hidden || !navigator.onLine) { legacyRecheck.cancel(); stopHealth(); if (!switching) probeController?.abort(); clearTimeout(probeTimer); probeTimer = null; return; }
+  if (document.hidden || !nodeOnline()) { legacyRecheck.cancel(); stopHealth(); if (!switching) probeController?.abort(); clearTimeout(probeTimer); probeTimer = null; return; }
   // Activation may already have retired the old viewer. Its pending reply
   // owns adoption or recovery, including a wake between disconnect and reply.
   if (switching) return;
