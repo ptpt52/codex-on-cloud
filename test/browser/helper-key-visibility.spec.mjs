@@ -124,3 +124,26 @@ test('guest tabs put only the overflowing shared helpers in the dropdown', async
     for (const slot of [1, 3]) await expect(page.locator('#forward-agent-tab-' + slot)).toBeHidden();
   } finally { await app.close(); }
 });
+
+test('a missing visibility flag cannot appear to revoke guest access to an already shared key', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    const visible = page.locator('#forward-agent-temporary-key-visible');
+    await visible.click();
+    await expect(page.locator('#forward-agent-status')).toContainText('临时账号现在可');
+    await expect(visible).toBeChecked();
+    await page.route('**/api/forward/agents', async route => {
+      const response = await route.fetch(), json = await response.json();
+      delete json.agents[0].temporaryKeyVisible;
+      await route.fulfill({ response, json });
+    });
+    await page.locator('#forward-refresh').click();
+    await expect(page.locator('#forward-agent-connection')).toHaveText('助手状态未确认', { timeout: 5500 });
+    await expect(visible).toBeChecked();
+    await page.unroute('**/api/forward/agents');
+    await page.locator('#forward-refresh').click();
+    await expect(page.locator('#forward-agent-connection')).toHaveText('助手离线');
+    await expect(visible).toBeChecked();
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});

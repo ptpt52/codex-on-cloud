@@ -26,6 +26,7 @@ function validAgentSnapshot(value, managing) {
     if (!managing) continue;
     const rules = agent.rules;
     if (agent.slot !== index + 1 || typeof agent.online !== 'boolean' || !validInventory(agent.inventory) ||
+        typeof agent.temporaryKeyVisible !== 'boolean' || !Number.isSafeInteger(agent.visibilityRevision) || agent.visibilityRevision < 1 ||
         !Array.isArray(rules) || rules.length > 16 || rules.some(rule => !validId(rule?.id) || !Number.isSafeInteger(rule.revision) || rule.revision < 1 ||
           typeof rule.name !== 'string' || typeof rule.enabled !== 'boolean' || !Number.isInteger(rule.config?.localPort) ||
           (rule.config.serial ? typeof rule.config.serial.path !== 'string' : typeof rule.config.targetHost !== 'string') ||
