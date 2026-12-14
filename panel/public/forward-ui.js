@@ -109,7 +109,10 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
       const data = await api('/api/forward', { signal: request.signal });
       if (epoch !== generation || !dialog.open || !allowed()) return;
       request.signal.throwIfAborted();
-      if (data?.managedHelpersProtocol !== 2) throw Error('助手管理版本不匹配，请更新节点和网页');
+      if (data?.managedHelpersProtocol !== 2) {
+        agentsUI.policy(null);
+        throw Error('助手管理版本不匹配，请更新节点和网页');
+      }
       const { ports, allPorts, reservedPorts } = data;
       // An ephemeral listener may reserve port 0. TCP target ports start at 1.
       if (typeof allPorts !== 'boolean' || !validPorts(ports) || (capabilities().manageDevices && !validPorts(reservedPorts, 0))) {

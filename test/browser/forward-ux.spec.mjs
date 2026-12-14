@@ -253,3 +253,19 @@ test('a port policy timeout reports the failure and a fresh read restores saving
     await expect(page.locator('#forward-status')).toHaveText('');
   } finally { await app.close(); }
 });
+
+test('a helper protocol mismatch invalidates the old port policy without losing the draft', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page);
+    await page.locator('#forward-rule-add').click();
+    await expect(page.locator('#forward-create')).toBeEnabled();
+    await page.locator('#forward-rule-name').fill('保留此名称');
+    await page.route('**/api/forward', route => route.fulfill({ json: { managedHelpersProtocol: 1 } }));
+    await expect(page.locator('#forward-status')).toContainText('版本不匹配', { timeout: 6500 });
+    expect(await page.locator('#forward-create').isEnabled()).toBe(false);
+    await page.unroute('**/api/forward');
+    await expect(page.locator('#forward-create')).toBeEnabled({ timeout: 6500 });
+    await expect(page.locator('#forward-rule-name')).toHaveValue('保留此名称');
+  } finally { await app.close(); }
+});
