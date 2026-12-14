@@ -209,3 +209,20 @@ test('assigned VPN hints establish actual IPv4 and IPv6 ICE DTLS and authenticat
     } finally { await peer.close(); await app.close(); }
   }
 });
+
+test('a clock rollback cannot evict the hint being saved to a full cache', () => {
+  const at = 1700000000000, entries = [];
+  const encode = () => JSON.stringify({ version: 2, entries });
+  do {
+    entries.push({ scope: 'path:/node/n' + entries.length + '/', at, hints: { server: '', browser: '' } });
+  } while (encode().length <= RTC_HINTS_LIMIT);
+  entries.pop();
+  let text = encode();
+  const storage = { getItem: key => key === RTC_HINTS_KEY ? text : null, setItem: (_, value) => { text = value; } };
+  const options = { now: () => at - 60000, nodeId: 'a'.repeat(32) };
+  const hints = createRTCHints(storage, options);
+  hints.save({ server: '192.168.1.20' });
+  assert.equal(hints.persisted, true);
+  assert.ok(text.length <= RTC_HINTS_LIMIT);
+  assert.equal(createRTCHints(storage, options).value.server, '192.168.1.20');
+});

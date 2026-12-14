@@ -44,8 +44,10 @@ export function createRTCHints(storage, { nodeId = '', basePath = '/', now = Dat
     value = rtcHints(next); legacy = undefined;
     try {
       if (!storage) throw Error('browser storage unavailable');
-      const entries = read(); entries.delete(scope); entries.set(scope, { scope, at: now(), hints: value });
+      const entries = read(); entries.delete(scope);
       const ordered = [...entries.values()].sort((a, b) => a.at - b.at);
+      // Never evict the pending write, even if the clock moved backwards.
+      ordered.push({ scope, at: now(), hints: value });
       let text = JSON.stringify({ version: 2, entries: ordered });
       while (text.length > RTC_HINTS_LIMIT && ordered.length > 1) { ordered.shift(); text = JSON.stringify({ version: 2, entries: ordered }); }
       if (text.length > RTC_HINTS_LIMIT) throw Error('RTC hints exceed bound');
