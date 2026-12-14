@@ -1,7 +1,7 @@
 import { createTraceReporter, connectionProgress } from '/connection-trace.js';
 import { nodeURL } from '/node-scope.js';
 import { rtcIceServers } from '/rtc-ice.js';
-import RFB from '/novnc-bundle.js';
+import RFB, { releaseCapture } from '/novnc-bundle.js';
 import { desktopTransport, canTryDirect } from '/rtc-transport.js';
 import { createDesktopPointer } from './desktop-pointer.js';
 import { createFrameHold } from './frame-hold.js';
@@ -145,6 +145,14 @@ function rememberView() {
   if (scale > 0 && Number.isFinite(scale)) viewAnchor = { zoom: preferences.zoom, x: viewport.scrollLeft / scale, y: viewport.scrollTop / scale };
 }
 viewport.addEventListener('scroll', rememberView);
+function releaseRemoteInput(mouseDown) {
+  for (const [code, keysym] of [...remoteKeys]) rfb.sendKey(keysym, code, false);
+  remoteKeys.clear();
+  if (mouseDown && canvas) {
+    canvas.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0, buttons: 0, clientX: lastMouse.x, clientY: lastMouse.y }));
+    releaseCapture();
+  }
+}
 function applyView() {
   cancelAnimationFrame(layoutFrame);
   const nextCanvas = screen.querySelector('canvas');
@@ -170,7 +178,11 @@ function applyView() {
     // Resize the local container through public APIs; remote pixels and input coordinates stay intact.
     rfb.scaleViewport = true;
     rfb.focusOnClick = preferences.desktopIme === false || matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
-    rfb.viewOnly = preferences.pan || preferences.blocked || streamPaused || frameGate?.blocked;
+    const viewOnly = preferences.pan || preferences.blocked || streamPaused || frameGate?.blocked;
+    // noVNC suppresses releases once viewOnly is set. Release on the current
+    // writer first, except during a stream outage (handled on resume).
+    if (viewing && !rfb.viewOnly && viewOnly && !streamPaused) releaseRemoteInput(lastMouse.buttons);
+    rfb.viewOnly = viewOnly;
   }
   if (!preferences.pan && !preferences.blocked) stopDrag();
   panLayer.hidden = !preferences.pan && !preferences.blocked;
@@ -240,8 +252,7 @@ window.addEventListener('message', event => {
   const reachabilityChanged = setNodeReachable(value.reachableDespiteOffline);
   const wasStandby = preferences.standby; preferences.standby = value.standby === true;
   if (preferences.standby && !wasStandby && rfb) {
-    for (const [code, keysym] of [...remoteKeys]) rfb.sendKey(keysym, code, false);
-    remoteKeys.clear(); pressedKeys.clear(); pressedPointers.clear();
+    pressedKeys.clear(); pressedPointers.clear();
   }
   preferences.zoom = value.zoom;
   preferences.pan = value.pan;
@@ -480,15 +491,15 @@ function attachViewer(direct, channel) {
     parent.postMessage({ type: 'codex-view-first-frame', frame }, location.origin);
     resizeReady = true; trace('first-frame', { path: streamClient?.socket.direct || direct ? 'direct' : 'relay', durationMs: Math.round(performance.now() - firstFrameAt) }); reportView();
   });
-  if (channel) {
-    const sendKey = instance.sendKey.bind(instance);
-    instance.sendKey = (keysym, code, down) => {
-      if (viewing && !instance.viewOnly && down !== undefined) {
-        if (down && remoteKeys.size < 64) remoteKeys.set(code, keysym); else if (!down) remoteKeys.delete(code);
-      }
-      sendKey(keysym, code, down);
-    };
-  }
+  // Held input belongs to this RFB instance, including legacy viewers.
+  remoteKeys.clear(); lastMouse.buttons = 0; releaseMouse = false;
+  const sendKey = instance.sendKey.bind(instance);
+  instance.sendKey = (keysym, code, down) => {
+    if (rfb === instance && viewing && !instance.viewOnly && down !== undefined) {
+      if (down && remoteKeys.size < 64) remoteKeys.set(code, keysym); else if (!down) remoteKeys.delete(code);
+    }
+    sendKey(keysym, code, down);
+  };
   if (previousTransport !== direct) previousTransport?.close();
   previous?.disconnect();
   instance.scaleViewport = true;
@@ -553,9 +564,7 @@ async function connect() {
         // new writer is acknowledged; never replay a key press or clipboard.
         if (!value && rfb && streamClient?.socket.readyState === 1) {
           rfb.viewOnly = false;
-          for (const [code, keysym] of [...remoteKeys]) rfb.sendKey(keysym, code, false);
-          remoteKeys.clear();
-          if (releaseMouse && canvas) canvas.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window, button: 0, buttons: 0, clientX: lastMouse.x, clientY: lastMouse.y }));
+          releaseRemoteInput(releaseMouse);
           releaseMouse = false;
         }
         if (rfb) rfb.viewOnly = value || preferences.pan || preferences.blocked || frameGate?.blocked;

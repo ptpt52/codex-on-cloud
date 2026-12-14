@@ -179,3 +179,35 @@ for (const mode of ['terminal', 'desktop']) test(`${mode} native keys respect th
     expect(mode === 'terminal' ? app.terminalConnections : app.vncConnections).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a desktop input pause releases held keys and mouse buttons on the original viewer', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  const shift = [], buttons = [];
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => {
+    if (!Buffer.isBuffer(payload)) return;
+    if (payload.length === 8 && payload[0] === 4 && payload.readUInt32BE(4) === 0xffe1) shift.push(payload[1]);
+    if (payload.length === 6 && payload[0] === 5 && (buttons.length || payload[1])) buttons.push(payload[1]);
+  }));
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  try {
+    await login(page, app);
+    const canvas = page.frameLocator('#desktop-frame').locator('#screen canvas');
+    await canvas.hover();
+    await page.mouse.down();
+    await canvas.focus();
+    await page.keyboard.down('Shift');
+    await expect.poll(() => [shift, buttons.at(-1)]).toEqual([[1], 1]);
+    await page.route('**/api/state', route => route.abort('failed'));
+    await refresh();
+    await expect(page.locator('#connection-status')).toHaveText('等待网络');
+    await expect.poll(() => [shift, buttons.at(-1)]).toEqual([[1, 0], 0]);
+    await page.keyboard.up('Shift');
+    await page.mouse.up();
+    await page.unroute('**/api/state');
+    await refresh();
+    await expect(page.locator('#connection-status')).toHaveText('桌面在线');
+    expect(shift).toEqual([1, 0]);
+    expect(buttons.filter(Boolean)).toEqual([1]);
+    expect(app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});
