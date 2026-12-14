@@ -256,3 +256,24 @@ test('a terminal listing completed after its deadline cannot replace the current
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('signing out retires terminal manager drafts and session labels without closing tasks', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await login(page, app); await manager(page);
+    const draft = page.locator('#new-terminal-name');
+    await draft.fill('previous draft');
+    await page.locator('[data-terminal=main]').getByRole('button', { name: '重命名' }).click();
+    await page.locator('#terminal-edit-main input').fill('previous inline draft');
+    await page.locator('#close-terminals').click(); await closePanels(page);
+    await page.locator('#logout-button').click(); await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    expect(await draft.inputValue()).toBe('');
+    await expect(page.locator('#terminal-list')).toBeEmpty();
+    await expect(page.locator('#terminals-status')).toBeEmpty();
+    expect((await app.controls.listTerminals()).terminals).toHaveLength(1);
+    await login(page, app); await manager(page);
+    await expect(draft).toHaveValue('');
+    await expect(page.locator('#terminal-edit-main')).toBeHidden();
+  } finally { await app.close(); }
+});

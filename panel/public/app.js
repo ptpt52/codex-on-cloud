@@ -1120,7 +1120,13 @@ function showLogin(message = '') {
   loggedIn = false; owned = false; csrf = ''; transferDirectory = ''; desktopFocusFailureKey = '';
   closeDraftLeave();
   $('transfer-path').textContent = '等待读取…';
-  terminalController?.abort(); terminalController = null; terminalBusy = terminalFocusBusy = false; terminalLoadAttempted = false; terminalCatalog = []; terminalSlots = []; selectedTerminal = ''; selectedTerminalToken = ''; terminalSelectionState = 'loading'; renderTerminalList();
+  terminalController?.abort(); terminalController = null; terminalBusy = terminalFocusBusy = false;
+  terminalLoadAttempted = terminalCatalogVerified = false; terminalCatalog = []; terminalSlots = [];
+  selectedTerminal = ''; selectedTerminalToken = ''; terminalSelectionState = 'loading';
+  newTerminalName.value = ''; newTerminalName.setCustomValidity('');
+  $('terminal-rename-name').value = ''; $('terminal-action-title').textContent = '';
+  terminalSwitchReadStatus = ''; $('terminals-status').textContent = '';
+  renderTerminalList();
   desktopReady = null; views.active.dimensions = null; panelState = 'auth';
   stopPolling();
   stopFrame();
