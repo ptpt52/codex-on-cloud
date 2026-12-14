@@ -217,7 +217,18 @@ $('code-form').addEventListener('submit', async event => {
   catch (error) { if (current(epoch)) message(error.message, true); }
   finally { if (current(epoch)) { busy = false; update(); } }
 });
-$('copy-code').addEventListener('click', async () => { const epoch = lifecycle; try { await navigator.clipboard.writeText($('code-value').value); if (current(epoch)) message('接入码已复制，请仅提供给自己的节点。'); } catch { if (current(epoch)) { $('code-value').focus(); $('code-value').select(); message('请手动复制已选中的接入码。'); } } });
+$('copy-code').addEventListener('click', async () => {
+  const epoch = lifecycle, id = displayedCodeId;
+  const visible = () => current(epoch) && $('enrollment').open && id && id === displayedCodeId;
+  if (!visible()) return;
+  try {
+    await navigator.clipboard.writeText($('code-value').value);
+    if (visible()) message('接入码已复制，请仅提供给自己的节点。');
+  } catch {
+    if (!visible()) return;
+    $('code-value').focus(); $('code-value').select(); message('请手动复制已选中的接入码。');
+  }
+});
 window.addEventListener('pagehide', () => {
   suspended = true; lifecycle++; generation++;
   stopProbes();

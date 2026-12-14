@@ -397,3 +397,22 @@ test('a lost enrollment acknowledgement refreshes the list once without showing 
     expect({ writes, reads }).toEqual({ writes: 1, reads: 1 });
   } finally { await h.close(); }
 });
+
+test('a late clipboard result for the previous code cannot report the new code as copied', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  try {
+    await control(page, h);
+    await page.locator('#enrollment summary').click();
+    await createCode(page, '第一台');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => new Promise(resolve => { window.finishCopy = resolve; }) },
+    }));
+    await page.locator('#copy-code').click();
+    await createCode(page, '第二台');
+    await page.evaluate(() => window.finishCopy());
+    expect(await page.locator('#status').textContent()).not.toContain('已复制');
+    await page.locator('#copy-code').click();
+    await page.evaluate(() => window.finishCopy());
+    await expect(page.locator('#status')).toContainText('已复制');
+  } finally { await h.close(); }
+});
