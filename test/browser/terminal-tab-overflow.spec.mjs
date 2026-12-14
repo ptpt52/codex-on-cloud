@@ -282,3 +282,25 @@ test('recovery can open the full chooser even when every desktop tab fits', asyn
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]); expect(app.managementStats.restarts).toBe(0);
   } finally { await app.close(); }
 });
+
+test('reopening the overflow picker preserves its hidden tab filter across a queued close', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const app = await setup(page, 8, 'desktop');
+  try {
+    await expect(picker(page)).toBeVisible();
+    await picker(page).click();
+    const title = page.locator('#terminal-switch-title');
+    await expect(title).toHaveText('更多终端');
+    await page.evaluate(async () => {
+      const dialog = document.getElementById('terminal-switch-dialog');
+      const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
+      document.getElementById('close-terminal-switch').click();
+      document.getElementById('terminal-session-button').click();
+      await closed;
+    });
+    expect(await title.textContent()).toBe('更多终端');
+    await expect(list(page).locator('[data-terminal-choice=main]')).toBeHidden();
+    await expect(list(page).locator('[data-terminal-choice=aux7]')).toBeVisible();
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});

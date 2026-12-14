@@ -180,6 +180,7 @@ export function createTerminalTabs({ bar, tabs, mobileButton, mobileActions, dia
     changed();
   });
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
     pickerDialog = false; dialogMode = 'all'; filterList();
     // Let the dialog finish restoring its invoker before returning focus to
     // the active tab when a resize has hidden the picker. One frame at most.
@@ -195,7 +196,10 @@ export function createTerminalTabs({ bar, tabs, mobileButton, mobileActions, dia
   mobileActions.addEventListener('click', () => { if (currentTerminal && !mobileActions.disabled) openActions(currentTerminal, mobileActions); });
   document.getElementById('close-terminal-switch').addEventListener('click', () => dialog.close());
   document.getElementById('terminal-switch-manage').addEventListener('click', () => { dialog.close(); manage(); });
-  return { render, layout: scheduleLayout };
+  function openAll() {
+    pickerDialog = false; dialogMode = 'all'; filterList(); dialog.showModal();
+  }
+  return { render, layout: scheduleLayout, openAll };
 }
 
 export function createTerminalActions({ renameTerminal, closeTerminal, changed }) {

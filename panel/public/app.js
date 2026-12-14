@@ -1648,7 +1648,7 @@ $('terminal-switch-dialog').addEventListener('close', () => { terminalSwitchRead
 $('terminal-switch-dialog').addEventListener('toggle', () => sendDisplayPreferences());
 $('choose-terminal-button').addEventListener('click', () => {
   if (terminalSelectionState === 'closed') selectTerminal('new');
-  else { $('terminal-switch-dialog').showModal(); sendDisplayPreferences(); }
+  else { terminalTabs.openAll(); sendDisplayPreferences(); }
 });
 $('clear-stale-drafts').addEventListener('click', () => requestConfirmation('drafts-clear'));
 const newTerminalName = $('new-terminal-name');
