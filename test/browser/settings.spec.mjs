@@ -359,3 +359,33 @@ test('a failed resize reconciliation keeps writes disabled until settings can be
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a rapid settings reopen replaces the previous read and unlocks the new form', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    await page.locator('#desktop-width').fill('1500');
+    const reads = await page.evaluate(async () => {
+      const original = window.fetch.bind(window), pending = [];
+      window.fetch = (url, options) => {
+        if (url !== '/api/desktop/settings') return original(url, options);
+        return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+          pending.push(options.signal);
+          window.finishRead = () => resolve(original(url, options));
+        });
+      };
+      const closed = new Promise(resolve => document.getElementById('desktop-settings-dialog').addEventListener('close', resolve, { once: true }));
+      document.getElementById('refresh-desktop-settings').click();
+      document.getElementById('close-desktop-settings').click();
+      document.getElementById('desktop-settings-button').click();
+      await closed;
+      return pending.map(signal => signal.aborted);
+    });
+    expect(reads).toEqual([true, false]);
+    await page.evaluate(() => window.finishRead());
+    await expect(page.locator('#desktop-width')).toBeEnabled();
+    await expect(page.locator('#desktop-width')).toHaveValue('1600');
+    expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});

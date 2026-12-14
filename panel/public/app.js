@@ -2061,13 +2061,15 @@ async function settingsAction(path, body) {
   }
 }
 $('desktop-settings-button').addEventListener('click', async () => {
+  if ($('desktop-settings-dialog').open) return;
+  stopSettingsPolling(); // The previous close event may still be queued.
   $('desktop-settings-dialog').showModal();
   if (!settingsBusy) settingsActionStatus = '';
   $('confirm-desktop-restart').checked = false;
   await loadDesktopSettings(true);
 });
 $('close-desktop-settings').addEventListener('click', () => $('desktop-settings-dialog').close());
-$('desktop-settings-dialog').addEventListener('close', stopSettingsPolling);
+$('desktop-settings-dialog').addEventListener('close', () => { if (!$('desktop-settings-dialog').open) stopSettingsPolling(); });
 $('refresh-desktop-settings').addEventListener('click', () => { if (settingsController || settingsBusy) return; settingsActionStatus = ''; $('confirm-desktop-restart').checked = false; void loadDesktopSettings(); });
 $('resolution-preset').addEventListener('change', () => {
   if ($('resolution-preset').value !== 'custom') {
