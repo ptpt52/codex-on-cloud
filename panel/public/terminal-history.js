@@ -456,6 +456,7 @@ export function createTerminalHistory(term, host, { allowed, composing, navigate
   listen(download, 'click', () => {
     if (disposed || !toolsOpen) return;
     ensureView(); if (!view?.text) return;
+    clearCopy(); // A late clipboard denial must not open a dialog over this export.
     const blob = new Blob([view.text], { type: 'text/plain;charset=utf-8' });
     if (blob.size > HISTORY_TEXT_LIMIT) { copyState.textContent = '快照超过 1 MiB，无法下载'; updateTools(); return; }
     clearDownload();

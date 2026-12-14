@@ -444,3 +444,26 @@ test('reopened history tools do not wait for a previous clipboard permission req
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('exporting a snapshot retires an older copy fallback without interrupting the terminal', async ({ page }) => {
+  const app = await fixture({ terminalHistory: '导出的终端快照\n' });
+  try {
+    const frame = await snapshot(page, app);
+    await frame.evaluate(() => {
+      navigator.clipboard.writeText = () => new Promise((_, reject) => { window.denyCopy = reject; });
+    });
+    await frame.locator('#history-tools-toggle').click();
+    await page.locator('#history-copy-all').click();
+    const download = page.waitForEvent('download');
+    await page.locator('#history-download').click();
+    expect((await download).suggestedFilename()).toBe('codex-terminal-history.txt');
+    await frame.evaluate(async () => {
+      window.denyCopy(Error('old denial'));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    expect(await page.locator('#history-copy-manual').isVisible()).toBe(false);
+    await expect(page.locator('#history-find-state')).toContainText('已导出');
+    await expect(page.locator('#history-copy-all')).toBeEnabled();
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
