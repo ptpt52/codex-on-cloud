@@ -26,7 +26,7 @@ export function attachTerminal(ws, { socketPath, terminalId, terminalToken, env,
   let codexRun, paneWheel, foregroundEnabled = false;
   let geometryEnabled = false, geometryMaxCols;
   let outputFlow = false;
-  let pressureTimer, escapeTimer;
+  let pressureTimer, escapeTimer, partialControlId;
   const close = (reason = 'protocol') => {
     if (ended) return;
     ended = true; clearTimeout(startTimer); clearTimeout(pressureTimer); clearTimeout(escapeTimer); clearInterval(heartbeat); clearInterval(guard);
@@ -105,7 +105,14 @@ export function attachTerminal(ws, { socketPath, terminalId, terminalToken, env,
       } else if (value.type === 'result' && requests.has(value.id)) {
         const clientId = requests.get(value.id); requests.delete(value.id);
         if (typeof clientId !== 'number') return close();
-        if (clientId) { busy = false; send({ type: 'result', id: clientId, ok: value.ok === true, outcome: value.ok ? 'success' : value.outcome === 'rejected' ? 'rejected' : 'unknown' }); }
+        if (clientId) {
+          // A rejection of the second Escape says nothing about the first
+          // write. Never report the whole operation as unsent in that case.
+          const ok = value.ok === true;
+          const rejected = value.outcome === 'rejected' && clientId !== partialControlId;
+          busy = false; partialControlId = undefined;
+          send({ type: 'result', id: clientId, ok, outcome: ok ? 'success' : rejected ? 'rejected' : 'unknown' });
+        }
         if (value.ok !== true) return close();
       } else return close();
     }
@@ -178,6 +185,7 @@ export function attachTerminal(ws, { socketPath, terminalId, terminalToken, env,
           if (!valid()) return close();
           if (value.action === 'key' && value.key === 'Escape Escape') {
             command('input', { data: Buffer.from('\x1b').toString('base64') });
+            partialControlId = value.id;
             escapeTimer = setTimeout(() => { try { command('input', { data: Buffer.from('\x1b').toString('base64') }, value.id); } catch { close(); } }, 80);
             return;
           }

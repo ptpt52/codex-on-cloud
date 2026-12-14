@@ -52,3 +52,17 @@ test('flow helpers cannot exceed the credit window or accept forged renderer ack
     await delay(0); assert.equal(app.ws.readyState, 3);
   });
 });
+
+test('a rejected second Escape cannot classify the two-key action as unsent', async t => {
+  const result = { ok: true };
+  const app = helper(t, 65536, result);
+  await delay(0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  app.message({ type: 'control', id: 1, action: 'key', key: 'Escape Escape' });
+  assert.equal(app.commands.length, 1);
+  Object.assign(result, { ok: false, outcome: 'rejected' });
+  t.mock.timers.tick(80);
+  assert.deepEqual(app.commands.map(command => Buffer.from(command.data, 'base64').toString()), ['\x1b', '\x1b']);
+  assert.deepEqual(app.responses.filter(value => value.type === 'result'), [{ type: 'result', id: 1, ok: false, outcome: 'unknown' }]);
+  assert.equal(app.ws.readyState, 3);
+});
