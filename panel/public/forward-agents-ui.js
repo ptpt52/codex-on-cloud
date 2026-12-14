@@ -10,6 +10,21 @@ const endpoint = c => c.serial ? `${c.serial.path} @ ${c.serial.baud}` : `${c.ta
 const node = (tag, text = '', className = '') => { const n = document.createElement(tag); n.textContent = text; n.className = className; return n; };
 
 const validId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
+// The node strips brackets, normalizes IPv6 and converts IPv4-mapped targets to IPv4.
+function targetAddress(value) {
+  if (typeof value !== 'string' || value.length > 64) return null;
+  const host = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value;
+  if (!/^[a-fA-F0-9:.]+$/.test(host)) return null;
+  try { return new URL('http://[' + (host.includes(':') ? host : '::ffff:' + host) + ']/').hostname; }
+  catch { return null; }
+}
+function matchesRuleConfig(saved, sent) {
+  if (!saved || !['localPort', 'direction', 'protocol', 'deviceName', 'targetPort'].every(key => saved[key] === sent[key])
+      || saved.hints?.server !== sent.hints?.server || saved.hints?.browser !== sent.hints?.browser) return false;
+  if (sent.serial) return ['path', 'baud', 'dataBits', 'parity', 'stopBits', 'dtr', 'rts'].every(key => saved.serial?.[key] === sent.serial[key]);
+  const host = targetAddress(sent.targetHost);
+  return !saved.serial && host !== null && targetAddress(saved.targetHost) === host;
+}
 function validInventory(info) {
   if (info == null) return true;
   return Array.isArray(info.serialPorts) && info.serialPorts.length <= 128 && info.serialPorts.every(port => typeof port === 'string') &&
@@ -167,7 +182,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       if (epoch !== generation || selectedId !== id || !live()) return null;
       if (path === 'rule' && (!validId(value?.id) ||
           (body.id !== undefined && value.id !== body.id) || value.revision !== (body.revision ?? 0) + 1 ||
-          value.name !== body.name || value.enabled !== body.enabled || value.config?.localPort !== body.config.localPort)) {
+          value.name !== body.name || value.enabled !== body.enabled || !matchesRuleConfig(value.config, body.config))) {
         throw Error('规则保存响应不完整');
       }
       return value;

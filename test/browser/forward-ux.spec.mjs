@@ -186,22 +186,26 @@ test('short rule editors keep focused fields clear of the save actions', async (
   } finally { await app.close(); }
 });
 
-test('an incomplete rule acknowledgement keeps the submitted editor open without repeating the write', async ({ page }) => {
+for (const issue of ['an incomplete rule acknowledgement', 'a changed rule target']) test(issue + ' keeps the submitted editor open without repeating the write', async ({ page }) => {
   const app = await fixture({ rfb: true, forwardPorts: '*' }); let writes = 0;
   try {
     await page.route('**/api/forward/agents/rule', async route => {
       writes++;
       const response = await route.fetch();
-      await route.fulfill({ response, json: {} });
+      const json = issue === 'a changed rule target' ? await response.json() : {};
+      if (json.config) json.config.targetPort = 23;
+      await route.fulfill({ response, json });
     });
     await login(page, app); await open(page);
     await page.locator('#forward-rule-add').click();
     await page.locator('#forward-rule-name').fill('需要核对');
+    await page.locator('#forward-target').fill('22');
     await page.locator('#forward-create').click();
     await expect(page.locator('#forward-agent-rules')).toContainText('需要核对');
     await expect(page.locator('#forward-rule-dialog')).toBeVisible();
     await expect(page.locator('#forward-rule-error')).toContainText('结果未确认');
     await expect(page.locator('#forward-rule-name')).toHaveValue('需要核对');
+    await expect(page.locator('#forward-target')).toHaveValue('22');
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
@@ -322,5 +326,19 @@ test('a retired helper read cannot disconnect the desktop with a late node chang
     await expect(page.locator('#connection-status')).toContainText('桌面在线', { timeout: 1800 });
     await open(page);
     await expect(page.locator('#forward-agent-section')).toBeVisible();
+  } finally { await app.close(); }
+});
+
+test('equivalent normalized IPv6 rule targets are acknowledged', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page);
+    for (const [host, expected] of [['[0:0:0:0:0:0:0:1]', '::1'], ['::ffff:127.0.0.1', '127.0.0.1']]) {
+      await page.locator('#forward-rule-add').click();
+      await page.locator('#forward-host').fill(host);
+      await page.locator('#forward-create').click();
+      await expect(page.locator('#forward-rule-dialog')).toBeHidden();
+      await expect(page.locator('#forward-agent-rules')).toContainText(expected);
+    }
   } finally { await app.close(); }
 });
