@@ -1131,6 +1131,7 @@ function showLogin(message = '') {
   stopPolling();
   stopFrame();
   stopDiagnostics();
+  resetDesktopSettings();
   $('login-error').textContent = message;
   $('login-refresh-button').hidden = !accessExpired;
   $('workspace-view').hidden = true;
@@ -1963,13 +1964,24 @@ function renderDesktopSettings() {
   $('desktop-restart-notice').hidden = !desktopSettings?.restartRequired;
   const status = $('desktop-settings-status'), message = settingsLoadError || settingsActionStatus || desktopSettings?.job?.message || '';
   if (status.textContent !== message) status.textContent = message;
-  if (!desktopSettings) return;
+  if (!desktopSettings) {
+    $('settings-current').textContent = settingsController ? '正在读取当前桌面…' : '当前桌面尚未读取';
+    return;
+  }
   const { actual, saved, session } = desktopSettings;
   $('settings-current').textContent = actual ? `当前实际分辨率：${actual.width} × ${actual.height}` : '桌面尚未就绪，仍可保存下次启动的配置。';
   $('settings-pending').textContent = adaptive ? '桌面尺寸正在跟随浏览器窗口；关闭此选项后使用固定尺寸。'
     : desktopSettings.applyRequired ? `待应用：${saved.width} × ${saved.height}；${live ? '可立即生效，当前任务继续运行。' : '当前显示无法直接调整，需确认重启。'}` : `已应用：${saved.width} × ${saved.height}；当前分辨率无需重启。`;
   $('settings-recovery').textContent = session?.resumeId ? `将恢复会话 ${session.resumeId}，项目：${session.cwd}` : session?.recoverable ? '当前为 shell，重启后打开新的 shell，不自动启动任务。' : '当前会话无法准确识别或存在多个窗格。结束前台任务后再应用分辨率。';
   $('apply-desktop-settings').textContent = live ? '立即应用分辨率' : session?.resumeId ? '重启桌面并恢复会话' : '重启桌面应用设置';
+}
+function resetDesktopSettings() {
+  stopSettingsPolling();
+  desktopSettings = null; settingsLoadError = settingsActionStatus = '';
+  $('desktop-settings-form').reset();
+  $('confirm-desktop-restart').checked = false;
+  $('settings-pending').textContent = $('settings-recovery').textContent = '';
+  $('apply-desktop-settings').textContent = '应用分辨率';
 }
 function stopSettingsPolling() {
   clearTimeout(settingsTimer);

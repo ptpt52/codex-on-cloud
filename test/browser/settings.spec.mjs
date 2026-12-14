@@ -389,3 +389,25 @@ test('a rapid settings reopen replaces the previous read and unlocks the new for
     expect(app.managementStats.restarts).toBe(0);
   } finally { await app.close(); }
 });
+
+test('signing out clears the desktop settings snapshot and recovery details before a new login', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    const recovery = page.locator('#settings-recovery'), width = page.locator('#desktop-width');
+    await expect(recovery).not.toBeEmpty(); await width.fill('1700');
+    await page.locator('#close-desktop-settings').click();
+    if (await page.locator('#workspace-tools').isVisible()) await page.locator('#close-controls-button').click();
+    await page.locator('#logout-button').click(); await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#login-view')).toBeVisible();
+    expect(await recovery.textContent()).toBe('');
+    await expect(width).toHaveValue('');
+    await page.route('**/api/desktop/settings', route => route.fulfill({ status: 503, json: { error: '设置暂不可用' } }));
+    await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await openTools(page); await page.locator('#desktop-settings-button').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('设置暂不可用');
+    await expect(recovery).toBeEmpty(); await expect(width).toHaveValue('');
+    await expect(page.locator('#settings-current')).not.toContainText('1600');
+  } finally { await app.close(); }
+});
