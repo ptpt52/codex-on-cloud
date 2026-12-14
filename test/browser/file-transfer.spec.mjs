@@ -234,3 +234,18 @@ test('an absent upload progress record does not report a node outage in the conn
     expect(held.writes()).toBe(1);
   } finally { held.release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('an upload sample for a different total cannot block later progress updates', async ({ page }) => {
+  const app = await setup(page);
+  let samples = 0;
+  const held = await holdUpload(page, route => route.fulfill({ json: ++samples === 1 ? { loaded: 32, total: 32 } : { loaded: 8, total: 16 } }));
+  try {
+    await page.locator('#upload-input').setInputFiles({ name: 'size.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16) });
+    await expect.poll(() => samples).toBeGreaterThan(1);
+    await expect(page.locator('#file-progress-meter')).toHaveAttribute('value', '50', { timeout: 1700 });
+    held.release();
+    await expect(page.locator('#upload-status')).toContainText('上传完成');
+    await expect(page.locator('#file-progress-detail')).toContainText('16 B / 16 B');
+    expect(held.writes()).toBe(1);
+  } finally { held.release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});

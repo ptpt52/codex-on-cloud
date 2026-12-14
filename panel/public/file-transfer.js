@@ -80,9 +80,9 @@ export function createFileProgress({ panel, title, meter, detail, cancel }, now 
       return {
         phase(text) { if (active !== entry || entry.done) return; entry.phase = text; paint(); },
         progress(loaded, total = size) {
-          if (active !== entry || entry.done || !Number.isSafeInteger(loaded) || !Number.isSafeInteger(total) || loaded < entry.loaded || total < loaded || total > (entry.direction === 'download' ? FILE_DOWNLOAD_MAX : FILE_MAX)) return;
+          if (active !== entry || entry.done || total !== size || !Number.isSafeInteger(loaded) || !Number.isSafeInteger(total) || loaded < entry.loaded || total < loaded || total > (entry.direction === 'download' ? FILE_DOWNLOAD_MAX : FILE_MAX)) return;
           if (entry.phase && entry.direction === 'download') entry.started = now();
-          entry.phase = ''; entry.loaded = loaded; entry.total = total;
+          entry.phase = ''; entry.loaded = loaded;
           if (now() - entry.painted >= 150 || loaded === total) paint();
           else if (!timer) timer = setTimeout(paint, 150);
         },
