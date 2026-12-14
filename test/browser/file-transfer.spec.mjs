@@ -212,3 +212,25 @@ test('missing HTTPS progress stays indeterminate until the node reports bytes', 
     expect(held.writes()).toBe(1);
   } finally { held.release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('an absent upload progress record does not report a node outage in the connection log', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode: 'terminal', networkDebug: true }));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.traceText = text; } } });
+  });
+  const app = await setup(page);
+  let reads = 0;
+  const held = await holdUpload(page, route => { reads++; return route.fulfill({ status: 404, json: { error: '当前上传进度不存在' } }); });
+  try {
+    await page.locator('#upload-input').setInputFiles({ name: 'trace.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(16) });
+    await expect.poll(() => reads).toBeGreaterThan(1);
+    held.release();
+    await expect(page.locator('#upload-status')).toContainText('上传完成');
+    await page.locator('#close-files').click(); await page.locator('#connection-button').click();
+    await page.locator('#connection-trace > summary').click(); await page.locator('#copy-connection-trace').click();
+    const events = await page.evaluate(() => JSON.parse(window.traceText).events);
+    expect(events.some(e => e.type === 'file-ended' && e.outcome === 'confirmed')).toBe(true);
+    expect(events.filter(e => e.type === 'request-failed' && e.status === 404)).toEqual([]);
+    expect(held.writes()).toBe(1);
+  } finally { held.release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});

@@ -902,7 +902,10 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
     }
     throw error;
   }
-  if (connectionTrace.enabled && !response.ok && (loggedIn || response.status !== 401)) {
+  // Progress exists only while the node is receiving this upload. Polls
+  // before admission and after completion legitimately receive a 404.
+  const missingProgress = method === 'GET' && path.startsWith('/api/file-progress/') && response.status === 404;
+  if (connectionTrace.enabled && !response.ok && !missingProgress && (loggedIn || response.status !== 401)) {
     const previous = connectionRequestFaults.get(operation), at = performance.now();
     const report = !previous || previous.status !== response.status || at - previous.at >= 15000;
     if (report) recordConnection('request-failed', { operation, status: response.status, reason: response.type === 'opaqueredirect' || [401, 403, 423].includes(response.status) ? 'auth' : undefined, durationMs: Math.round(at - requestAt) }, requestMode, false, requestView);
