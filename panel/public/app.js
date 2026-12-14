@@ -1576,7 +1576,9 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     }
     const result = await api('/api/terminals', { method: body ? 'POST' : 'GET', body, signal: controller.signal });
     if (terminalController !== controller || generation !== uiGeneration || !loggedIn || (body && !owned)) return;
-    if (body?.action === 'close' && result.closed !== body.terminalId) throw new Error('结束结果无效，请手动刷新');
+    if (body?.action === 'close' && (result.closed !== body.terminalId || result.terminals?.some(item => item.token === body.terminalToken))) {
+      throw new Error('结束结果无效，请手动刷新');
+    }
     if (body?.action === 'open' && (result.opened !== body.terminalId || !result.terminals?.some(item => item.id === body.terminalId && item.token === body.terminalToken && item.supported))) throw new Error('切换结果未确认，请刷新列表核对；不会重复打开。');
     if (body?.action === 'rename' && !result.terminals?.some(item => item.id === body.terminalId && item.token === body.terminalToken && item.name === body.name.trim())) throw new Error('名称保存未确认，请刷新列表核对。');
     const retainConnection = body?.action === 'create' && terminalMode() && views.active.loaded && views.active.terminalSwitchReady;

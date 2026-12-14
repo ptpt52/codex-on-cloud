@@ -196,3 +196,22 @@ test('terminal composition disables quick close and ending composition never que
     expect(await app.controls.listTerminals()).toEqual(original); expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a close reply listing the original pane cannot confirm success or restore input', async ({ page }) => {
+  const app = await setup(page); let closes = 0;
+  try {
+    await choose(page, 'aux1'); await manager(page);
+    await page.route('**/api/terminals', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      closes++;
+      await route.fulfill({ json: { ...await app.controls.listTerminals(), closed: 'aux1' } });
+    });
+    await endButton(page, 'aux1').click(); await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#refresh-terminals')).toBeEnabled();
+    expect(await page.locator('#terminals-status').textContent()).toContain('结果未知');
+    await expect(page.locator('#input-terminal')).toHaveValue('stale');
+    await page.locator('#refresh-terminals').click();
+    await expect(page.locator('#input-terminal')).toHaveValue('aux1');
+    expect(closes).toBe(1); expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
