@@ -172,3 +172,29 @@ test('a reopened diagnostics dialog keeps its new read and polling after the pri
     expect(app.vncConnections).toBe(1);
   } finally { await app.close(); }
 });
+
+test('diagnostics that arrive after the deadline cannot mark the node as updated', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    await expect(page.locator('#connection-refresh-state')).toContainText('更新于');
+    await page.clock.install();
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/diagnostics') return original(url, options);
+        window.fetch = original;
+        return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(Response.json({
+          tunnel: { available: false }, services: { available: false }, files: { ready: true },
+        })), { once: true }));
+      };
+    });
+    const refresh = page.locator('#refresh-connection');
+    await refresh.click(); await expect(refresh).toBeDisabled();
+    await page.clock.fastForward(6001); await expect(refresh).toBeEnabled();
+    expect(await page.locator('#connection-refresh-state').textContent()).toContain('未更新');
+    await expect(page.locator('#diag-note')).toContainText('诊断响应超时');
+    await refresh.click(); await expect(page.locator('#connection-refresh-state')).toContainText('更新于');
+    expect(app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});

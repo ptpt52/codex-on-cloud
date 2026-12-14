@@ -804,6 +804,7 @@ async function loadDiagnostics() {
   try {
     const { tunnel, services, files } = await api('/api/diagnostics', { signal: controller.signal });
     if (diagnosticsController !== controller || !$('connection-dialog').open) return;
+    controller.signal.throwIfAborted();
     const count = value => Number.isSafeInteger(value) && value >= 0;
     if (typeof tunnel?.available !== 'boolean' || typeof services?.available !== 'boolean' ||
         (tunnel.available && (![tunnel.connections, tunnel.ipv4, tunnel.ipv6].every(count) ||
