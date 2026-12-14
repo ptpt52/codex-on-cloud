@@ -225,3 +225,23 @@ for (const failure of ['http', 'timeout']) test(`a ${failure} settings refresh f
     expect(app.managementStats.restarts).toBe(0); expect(app.inputCalls).toEqual([]);
   } finally { release(); await app.close(); }
 });
+
+test('a malformed desktop settings refresh preserves the last display and unsaved dimensions', async ({ page }) => {
+  const app = await fixture({ rfb: true }), errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  try {
+    await open(page, app);
+    await page.locator('#resolution-preset').selectOption('1920x1600');
+    await page.route('**/api/desktop/settings', route => route.fulfill({ json: { busy: false } }), { times: 1 });
+    await page.locator('#refresh-desktop-settings').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('设置响应不完整', { timeout: 1800 });
+    await expect(page.locator('#settings-current')).toContainText('1600 × 1600');
+    await expect(page.locator('#desktop-width')).toHaveValue('1920');
+    await expect(page.locator('#save-desktop-settings')).toBeDisabled();
+    await page.locator('#refresh-desktop-settings').click();
+    await expect(page.locator('#save-desktop-settings')).toBeEnabled();
+    await expect(page.locator('#desktop-width')).toHaveValue('1920');
+    expect(errors).toEqual([]);
+    expect(app.managementStats.saves).toBe(0); expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});

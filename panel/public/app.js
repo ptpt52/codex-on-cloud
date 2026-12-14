@@ -1894,6 +1894,12 @@ clipboardUI = createWorkbenchClipboard({ $, request: assistantRequest, access: c
   blocked: () => inputBusy || controlsState.inputBusy || controlsState.clipboardBusy, terminalOnly: () => terminalOnly,
   receive: () => setInputDirection('receive'), changed: () => { renderInputControls(); renderDesktopSettings(); },
 });
+function validDesktopSize(size, minimum = 160) {
+  return ['width', 'height'].every(key => Number.isInteger(size?.[key]) && size[key] >= minimum && size[key] <= 4096);
+}
+function validSavedSettings(value) {
+  return validDesktopSize(value?.saved, 320) && typeof value.revision === 'string' && /^[a-f0-9]{64}$/.test(value.revision);
+}
 function settingsValues() {
   return { width: Number($('desktop-width').value), height: Number($('desktop-height').value) };
 }
@@ -1902,7 +1908,7 @@ function settingsDirty() {
   return !desktopSettings || ['width', 'height'].some(key => value[key] !== desktopSettings.saved[key]);
 }
 function renderDesktopSettings() {
-  const writable = loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && !views.active.paused && panelState === 'online' && controlsState.available && !controlsState.maintenance && !controlsState.inputBusy && !controlsState.clipboardBusy && !controlsState.viewportBusy && !viewportResizing && !clipboardUI?.busy && !inputBusy && desktopSettings && !settingsController && !settingsBusy && !desktopSettings.busy;
+  const writable = loggedIn && owned && !pageLeaving && !cachedResumePending && !accessExpired && !views.active.paused && panelState === 'online' && controlsState.available && !controlsState.maintenance && !controlsState.inputBusy && !controlsState.clipboardBusy && !controlsState.viewportBusy && !viewportResizing && !clipboardUI?.busy && !inputBusy && desktopSettings && !settingsLoadError && !settingsController && !settingsBusy && !desktopSettings.busy;
   const adaptive = followsViewport() && controlsState.viewport?.supported;
   const live = desktopSettings?.canResize === true;
   const refresh = $('refresh-desktop-settings'), refreshLabel = settingsController ? '正在刷新…' : '刷新设置';
@@ -1938,6 +1944,12 @@ async function loadDesktopSettings(resetForm = false) {
   try {
     const next = await api('/api/desktop/settings', { signal: controller.signal });
     if (settingsController !== controller || !$('desktop-settings-dialog').open) return;
+    controller.signal.throwIfAborted();
+    if (!validSavedSettings(next) || (next.actual !== null && !validDesktopSize(next.actual)) ||
+        !validDesktopSize(next.fixed) || (next.maximum != null && !validDesktopSize(next.maximum)) ||
+        !['busy', 'canResize', 'restartRequired', 'applyRequired'].every(key => typeof next[key] === 'boolean')) {
+      throw Error('桌面设置响应不完整，请手动刷新');
+    }
     const fill = resetForm || !desktopSettings || !settingsDirty();
     if (desktopSettings?.revision !== next.revision || desktopSettings?.session?.pid !== next.session?.pid || desktopSettings?.restartRequired !== next.restartRequired) $('confirm-desktop-restart').checked = false;
     desktopSettings = next;
