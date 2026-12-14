@@ -21,6 +21,9 @@ test('wrapped commands remain searchable and copyable intact without changing th
   const app = await fixture({ mode: 'terminal' });
   try {
     const frame = await terminal(page, app);
+    // The connected status can precede the first animation-frame resize.
+    // Capture rows only after xterm has left its default startup geometry.
+    await expect.poll(() => app.terminalSizes.length).toBeGreaterThan(0);
     const seed = await frame.evaluate(async () => {
       const t = window.regressionTerminal, source = 'LONG-COMMAND-' + Array.from({ length: t.cols }, (_, index) => index.toString(36).padStart(3, '0')).join('');
       const text = source.slice(0, t.cols - 2) + '  ' + source.slice(t.cols);
