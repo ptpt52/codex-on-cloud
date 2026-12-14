@@ -171,3 +171,22 @@ test('an unread terminal catalog never advertises spare slots or offers a create
     await expect(page.locator('#create-terminal')).toBeEnabled(); expect(writes).toBe(0);
   } finally { await app.close(); }
 });
+
+test('saving one inline rename preserves drafts for other terminal identities', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', maxTerminals: 4 });
+  try {
+    await app.controls.manageTerminals({ action: 'create', name: 'Other', view: 'terminal' });
+    await login(page, app); await manager(page);
+    const main = page.locator('[data-terminal=main]'), other = page.locator('[data-terminal=aux1]');
+    for (const row of [other, main]) await row.getByRole('button', { name: '重命名' }).click();
+    await other.locator('input').fill('未提交的名称');
+    await main.locator('input').fill('已改名');
+    await main.locator('input').press('Enter');
+    await expect(main.locator('strong')).toHaveText('已改名');
+    await expect(main.locator('input')).toBeHidden();
+    expect(await other.locator('input').inputValue()).toBe('未提交的名称');
+    await expect(other.locator('input')).toBeVisible();
+    await expect(other.locator('strong')).toHaveText('Other');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

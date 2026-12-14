@@ -1581,7 +1581,10 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     if (body?.action === 'rename' && !result.terminals?.some(item => item.id === body.terminalId && item.token === body.terminalToken && item.name === body.name.trim())) throw new Error('名称保存未确认，请刷新列表核对。');
     const retainConnection = body?.action === 'create' && terminalMode() && views.active.loaded && views.active.terminalSwitchReady;
     if (body?.action === 'create' && (result.created !== result.opened || body.terminalId !== undefined && result.created !== body.terminalId || !result.terminals?.some(item => item.id === result.created && item.supported))) throw new Error('创建结果未确认，请刷新列表核对，不要重复新建。');
-    const previousCatalog = !body && $('terminals-dialog').open ? terminalCatalog : [];
+    // Only the submitted rename should retire its editor. Other drafts are
+    // restored by matching both the slot and the terminal token.
+    const previousCatalog = !$('terminals-dialog').open ? [] : body?.action === 'rename'
+      ? terminalCatalog.filter(item => item.id !== body.terminalId) : terminalCatalog;
     updateTerminalCatalog(result, retainConnection ? undefined : body ? result.opened : undefined);
     if (body?.action === 'open') desktopFocusFailureKey = '';
     clearTimeout(timeout);
