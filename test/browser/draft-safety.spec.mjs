@@ -130,3 +130,27 @@ test('refresh during unlock keeps the existing window draft', async ({ page }) =
     expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('clearing full draft slots saves the current editor before removing the leave warning', async ({ page }) => {
+  const key = 'codex-cloud.terminals.v1.' + nodeId;
+  await page.addInitScript(key => {
+    if (window !== parent || sessionStorage.getItem(key)) return;
+    const drafts = Array.from({ length: 9 }, (_, i) => ({ id: 'main', token: '%' + (i + 100) + ':' + (i + 4000), text: '旧草稿 ' + i }));
+    sessionStorage.setItem(key, JSON.stringify({ version: 1, selection: null, drafts }));
+  }, key);
+  const app = await setup(page, false);
+  try {
+    await expect(page.locator('#draft-save-state')).toHaveAttribute('data-saved', 'false');
+    await openTools(page);
+    await page.locator('#terminals-button').click();
+    await page.locator('.terminal-maintenance summary').click();
+    await page.locator('#clear-stale-drafts').click();
+    await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#draft-save-state')).toHaveAttribute('data-saved', 'true');
+    expect(await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)).drafts, key)).toEqual([
+      { id: 'main', token: '%0:4000', text: '中文草稿\n不能丢失' },
+    ]);
+    expect(await unloadBlocked(page)).toBe(false);
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

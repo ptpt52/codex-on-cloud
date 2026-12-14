@@ -1398,7 +1398,7 @@ $('accept-confirmation').addEventListener('click', () => {
   if (!valid) return;
   if (pending.kind === 'logout') return leaveWorkspace('logout');
   if (pending.kind === 'reconnect') return void action($('reconnect-button'), claim);
-  if (pending.kind === 'drafts-clear') { terminalState.clearStale(terminalCatalog, draftIdentity); draftNotice = ''; renderTerminalSelection(); return; }
+  if (pending.kind === 'drafts-clear') { terminalState.clearStale(terminalCatalog, draftIdentity); rememberDraft(); renderTerminalSelection(); return; }
   if (pending.kind === 'terminal') return void inputAction('/api/terminal', {}, '打开终端', '已打开终端，连接原有 tmux 会话');
   if (pending.kind === 'mode') return changeMode(pending.body.mode);
   if (['terminal-create', 'terminal-open', 'terminal-close'].includes(pending.kind)) return void manageTerminals(pending.kind === 'terminal-close' ? { ...pending.body, confirm: true } : pending.body);
