@@ -293,3 +293,23 @@ test('rapid reopening of the directory preserves the new listing and clears only
     expect(app.terminalInputs).toEqual([]);
   } finally { release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
 });
+
+test('copying a path preserves directory warnings and clears old success on fallback', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    app.files.set('original.txt', Buffer.from('kept'));
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: async () => { if (window.denyCopy) throw Error('denied'); } } }));
+    await login(page, app); await page.locator('#files-button').click();
+    const copy = page.locator('[data-file-copy]'), status = page.locator('#file-list-status');
+    await expect(copy).toBeEnabled();
+    await page.route('**/api/files?*', route => route.fulfill({ status: 503, json: { error: '暂时无法读取目录' } }));
+    await page.locator('#refresh-files').click();
+    await expect(status).toContainText('暂时无法读取目录');
+    await copy.click(); await expect(status).toContainText('已复制');
+    expect(await status.textContent()).toContain('暂时无法读取目录');
+    await page.evaluate(() => { window.denyCopy = true; });
+    await copy.click(); await expect(page.locator('#file-path-preview')).toBeVisible();
+    await expect(status).not.toContainText('已复制'); await expect(status).toContainText('暂时无法读取目录');
+  } finally { await app.close(); }
+});

@@ -39,7 +39,9 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
   listen(queryField, 'keydown', event => {
     if (event.key === 'Escape' && queryField.value && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); event.stopPropagation(); clearFilter(); }
   });
+  const copyStatus = document.createElement('span');
   function clearPathCopy() {
+    copyStatus.remove();
     filePathCopy = undefined; $('file-path-preview').value = ''; $('file-path-fallback').hidden = true;
   }
   function renderFiles(files) {
@@ -123,7 +125,11 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     try {
       if (!navigator.clipboard?.writeText) throw Error('clipboard unavailable');
       await navigator.clipboard.writeText(path);
-      if (current()) $('file-list-status').textContent = '已复制服务器完整路径。';
+      if (current()) {
+        const status = $('file-list-status');
+        copyStatus.textContent = (status.textContent ? ' ' : '') + '已复制服务器完整路径。';
+        status.append(copyStatus);
+      }
     } catch {
       if (current()) {
         $('file-path-preview').value = path; $('file-path-fallback').hidden = false;
