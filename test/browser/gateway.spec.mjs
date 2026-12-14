@@ -416,3 +416,18 @@ test('a late clipboard result for the previous code cannot report the new code a
     await expect(page.locator('#status')).toContainText('已复制');
   } finally { await h.close(); }
 });
+
+test('rapid enrollment close and reopen retires the visible code even when toggle events coalesce', async ({ page }) => {
+  const h = await gatewayHTTPFixture();
+  try {
+    await control(page, h);
+    await page.locator('#enrollment summary').click();
+    await createCode(page, '设备');
+    await expect(page.locator('#new-code')).toBeVisible();
+    await page.locator('#enrollment summary').evaluate(summary => { summary.click(); summary.click(); });
+    await expect(page.locator('#enrollment')).toHaveJSProperty('open', true);
+    expect(await page.locator('#code-value').evaluate(input => input.value.length)).toBe(0);
+    await expect(page.locator('#new-code')).toBeHidden();
+    await expect(page.locator('#codes li').filter({ hasText: '设备' })).toBeVisible();
+  } finally { await h.close(); }
+});

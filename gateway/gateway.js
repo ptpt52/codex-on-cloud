@@ -12,11 +12,14 @@ function clearCode() {
   $('code-value').value = '';
   $('new-code').hidden = true;
 }
+function retireEnrollment() {
+  enrollmentGeneration++; codesController?.abort(); clearCode();
+}
 function resetEnrollment() {
-  enrollmentGeneration++;
+  retireEnrollment();
   $('enrollment').open = false;
   $('codes').replaceChildren();
-  $('code-name').value = ''; clearCode();
+  $('code-name').value = '';
 }
 function loggedOut(note = '') {
   lifecycle++; generation++; stopProbes();
@@ -189,9 +192,14 @@ async function loadCodes() {
   }
 }
 $('enrollment').querySelector('summary').addEventListener('click', () => {
-  if ($('enrollment').open) enrollmentGeneration++;
+  // The browser can coalesce close and reopen into a single open toggle.
+  if ($('enrollment').open) retireEnrollment();
 });
-$('enrollment').addEventListener('toggle', () => { const epoch = lifecycle; if ($('enrollment').open && state && current(epoch)) void loadCodes().catch(error => { if (current(epoch)) message(error.message, true); }); else { enrollmentGeneration++; codesController?.abort(); clearCode(); } });
+$('enrollment').addEventListener('toggle', () => {
+  const epoch = lifecycle;
+  if (!$('enrollment').open || !state || !current(epoch)) return retireEnrollment();
+  void loadCodes().catch(error => { if (current(epoch)) message(error.message, true); });
+});
 function validEnrollment(value) {
   if (!validId(value?.id) || typeof value.code !== 'string' || value.code.length > 1024 || !/^cog1\.[A-Za-z0-9_-]+$/.test(value.code)) return false;
   try {
