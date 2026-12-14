@@ -79,6 +79,7 @@ export function createUploadPrompt({ dialog, filename, detail, cancel, rename, r
   }
   listen(cancel, 'click', () => finish(null));
   listen(rename, 'click', () => finish({ mode: 'rename' }));
+  listen(replace, 'keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
   listen(replace, 'click', () => finish(pending ? { mode: 'replace', version: pending.version } : null));
   listen(dialog, 'cancel', event => { event.preventDefault(); finish(null); });
   listen(dialog, 'close', () => { if (!dialog.open) finish(null); });
@@ -92,7 +93,7 @@ export function createUploadPrompt({ dialog, filename, detail, cancel, rename, r
       if (disposed || pending || !valid() || signal?.aborted) return Promise.reject(invalid('当前不能确认上传，请重新选择文件'));
       let options; try { options = uploadOptions({ mode: 'replace', version: existing.version }); } catch { return Promise.reject(invalid('原文件缺少版本信息，请更新文件服务后重试')); }
       filename.textContent = file.name;
-      detail.textContent = `原文件 ${sizeLabel(existing.size)}，新文件 ${sizeLabel(file.size)}。替换会覆盖原内容；自动改名会保留两份文件。`;
+      detail.textContent = `原文件 ${sizeLabel(existing.size)}，新文件 ${sizeLabel(file.size)}。替换会覆盖原内容，自动改名会保留两份文件。键盘操作请选中“替换文件”后按空格键确认。`;
       return new Promise((resolve, reject) => {
         const abort = () => finish(null);
         pending = { resolve, reject, signal, abort, version: options.version, timer: setTimeout(() => finish(null, invalid('上传确认已过期，请重新选择文件')), UPLOAD_CONFIRM_MS) };

@@ -291,3 +291,20 @@ test('refresh retires a removed file path even if clipboard permission resolves 
     await expect(page.locator('#file-path-preview')).toHaveValue('');
   } finally { await app.close(); }
 });
+
+test('Enter cannot replace a file even when the replacement button has focus', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  app.files.set('资料.txt', Buffer.from('original'));
+  try {
+    await open(page, app); await select(page);
+    const replace = page.locator('#file-conflict-replace');
+    await replace.focus(); await page.keyboard.press('Enter');
+    await expect(page.locator('#file-conflict-dialog')).toBeVisible({ timeout: 1000 });
+    expect(writes(app)).toHaveLength(0);
+    expect(app.files.get('资料.txt').toString()).toBe('original');
+    await page.keyboard.press('Space');
+    await expect(page.locator('#upload-status')).toContainText('上传完成：资料.txt');
+    expect(writes(app)).toHaveLength(1);
+    expect(app.files.get('资料.txt').toString()).toBe('new content');
+  } finally { await app.close(); }
+});
