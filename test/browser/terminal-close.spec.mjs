@@ -215,3 +215,28 @@ test('a close reply listing the original pane cannot confirm success or restore 
     expect(closes).toBe(1); expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a linked tmux session retaining the pane does not invalidate a confirmed close', async ({ page }) => {
+  const app = await setup(page);
+  try {
+    const catalog = await app.controls.listTerminals();
+    const main = catalog.terminals.find(item => item.id === 'main');
+    const linked = catalog.terminals.find(item => item.id === 'aux1');
+    await page.route('**/api/terminals', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch(), data = await response.json();
+      // tmux kill-session removes the target session but a linked window
+      // can still appear under a different session in list-panes -a.
+      data.terminals.push({ ...linked, id: 'aux2' });
+      await route.fulfill({ response, json: data });
+    });
+    await manager(page); await endButton(page, 'aux1').click();
+    await page.locator('#accept-confirmation').click();
+    await expect(page.locator('#refresh-terminals')).toBeEnabled();
+    expect(await page.locator('#terminals-status').textContent()).toContain('终端操作已完成');
+    await expect(endButton(page, 'aux1')).toHaveCount(0);
+    await expect(endButton(page, 'aux2')).toBeVisible();
+    await expect(page.locator('#input-terminal')).toHaveValue(main.id);
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
