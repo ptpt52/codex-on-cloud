@@ -108,7 +108,7 @@ export function createFileRoutes({ config, requireSession, requireWrite, cookieT
             body: req.pipe(limiter), duplex: 'half', signal: transfer.signal,
           });
           const result = await helperJSON(response); transfer.check();
-          if (response.status === 200) uploadResult(result);
+          if (response.status === 200) uploadResult(result, { name, size: length }, upload.mode);
           // Older helpers omit the outcome on their explicit pre-commit errors.
           if ([400, 409, 412, 413, 429, 507].includes(response.status) && result && typeof result === 'object' && !Array.isArray(result)) result.outcome ??= 'rejected';
           return reply(res, response.status, result);

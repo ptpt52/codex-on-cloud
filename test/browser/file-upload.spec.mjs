@@ -216,3 +216,32 @@ test('stalled post-upload refresh obeys the overall deadline and releases the fi
     expect(writes(app)).toHaveLength(1); expect(app.files.get('资料.txt').toString()).toBe('new content');
   } finally { release(); await app.close(); }
 });
+
+test('an upload reply for another name or byte count stays unconfirmed without replay', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    await open(page, app);
+    // Keep the browser's original File body. WebKit can drop it when
+    // Playwright reissues an intercepted PUT through route.fetch().
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (args[1]?.method !== 'PUT' || !response.ok || !String(args[0]).startsWith('/api/files/')) return response;
+        const result = await response.json();
+        if (result.name === 'one.txt') result.name = 'other.txt';
+        else result.size = 1;
+        return Response.json(result);
+      };
+    });
+    for (const name of ['one.txt', 'two.txt']) {
+      const sent = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/files/' + name));
+      await select(page, name);
+      expect((await sent).status()).toBe(200);
+      await expect(page.locator('#upload-input')).toBeEnabled();
+      await expect(page.locator('#upload-status')).toContainText('上传结果未确认');
+      expect(app.files.get(name).toString()).toBe('new content');
+    }
+    expect(writes(app)).toHaveLength(2);
+  } finally { await app.close(); }
+});

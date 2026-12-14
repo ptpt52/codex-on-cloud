@@ -139,14 +139,14 @@ for (const acknowledge of [false, true]) test(`a stalled upload retires its file
  assert.deepEqual(failed, [true]); assert.equal(a.readyState, 'closed');
  assert.equal(controls.filter(value => value.type === 'start').length, 1);
 });
-function receiver(t,window=16,premature=false){
+function receiver(t,window=16,premature=false,resultName){
  const a=new Channel(),b=new Channel();a.peer=b;b.peer=a;
- const chunks=[],controls=[],progress=[],failures=[];let size=0;
+ const chunks=[],controls=[],progress=[],failures=[];let size=0,name;
  const client=createFileClient(a,recoverable=>failures.push(recoverable),{window});
  const server=createFileWire(b,{failed(){},chunk(bytes){chunks.push(bytes.slice());},control(value){
   controls.push(value);
-  if(value.type==='start'){size=value.size;server.setWindow(window);server.send({type:'ready',id:value.id,size,window});if(premature)server.send({type:'done',id:value.id,name:'result.bin',size});}
-  if(value.type==='end')server.send({type:'done',id:value.id,name:'result.bin',size});
+  if(value.type==='start'){size=value.size;name=resultName??value.name;server.setWindow(window);server.send({type:'ready',id:value.id,size,window});if(premature)server.send({type:'done',id:value.id,name,size});}
+  if(value.type==='end')server.send({type:'done',id:value.id,name,size});
   if(value.type==='cancel')server.send({type:'cancelled',id:value.id});
  }});
  t.after(()=>{client.close();server.close();});
@@ -283,4 +283,12 @@ for (const downloadPressure of [false, true]) test(`download ACKs stay prompt an
   }
   deliver(JSON.stringify({ type: 'done', id: 1, size: 4 }));
   assert.deepEqual([...new Uint8Array(await (await pending).arrayBuffer())], [1, 2, 3, 4]);
+});
+
+test('direct uploads cannot confirm a different name without an explicit rename', async t => {
+  for (const options of [undefined, { mode: 'replace', version: 'a'.repeat(64) }]) {
+    const peer = receiver(t, 16, false, 'other.bin');
+    await assert.rejects(peer.client.upload(new File(['abc'], 'input.bin'), options), { outcome: 'unknown' });
+    assert.equal(peer.controls.filter(value => value.type === 'start').length, 1);
+  }
 });

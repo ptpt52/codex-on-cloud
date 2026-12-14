@@ -253,7 +253,7 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
       }
       stopProgress();
       if (!current()) return;
-      const { name } = uploadResult(result);
+      const { name } = uploadResult(result, file, upload.mode);
       transfer.confirmed = true;
       uploadTrace.end(undefined, undefined, 'confirmed');
       $('upload-status').textContent = `上传完成：${name}`;

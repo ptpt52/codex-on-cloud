@@ -81,7 +81,7 @@ export function attachServiceFiles(channel,{valid,headers,port,signal,fail,entry
     const chunks=[];let total=0;res.on('data',bytes=>{total+=bytes.length;if(total>4096)res.destroy(fault(502,'文件响应过大'));else chunks.push(bytes);});
     res.once('end',()=>{
      if(active!==entry)return;
-     try{check(entry);const result=JSON.parse(Buffer.concat(chunks));if(res.statusCode!==200)throw responseError(res.statusCode,result,'上传失败');entry.result={name:uploadResult(result).name};entry.response=true;if(entry.ended)finish(entry,entry.result);}catch(err){reject(entry,err);}
+     try{check(entry);const result=JSON.parse(Buffer.concat(chunks));if(res.statusCode!==200)throw responseError(res.statusCode,result,'上传失败');entry.result={name:uploadResult(result,value,upload.mode).name};entry.response=true;if(entry.ended)finish(entry,entry.result);}catch(err){reject(entry,err);}
     });
    });
    req.once('error',err=>reject(entry,err));

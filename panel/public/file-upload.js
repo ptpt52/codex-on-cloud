@@ -21,9 +21,14 @@ export function transferFilePath(directory, name) {
   return directory.replace(/\/+$/, '') + '/' + name;
 }
 export const quoteFilePath = path => "'" + path.replaceAll("'", "'\\''") + "'";
-export function uploadResult(value) {
+export function uploadResult(value, expected, mode = 'create') {
   if (!value || value.ok !== true || !validTransferName(value.name, true)) {
     throw Object.assign(Error('上传完成信息不完整，结果未知；请刷新文件列表确认'), { status: 502, outcome: 'unknown' });
+  }
+  // Only the explicit rename policy lets the helper choose a different name.
+  // Older peers omit the byte count, but a supplied count must agree.
+  if (expected && ((mode !== 'rename' && value.name !== expected.name) || (value.size !== undefined && value.size !== expected.size))) {
+    throw Object.assign(Error('上传回执与所选文件不符，结果未知；请刷新文件列表确认'), { status: 502, outcome: 'unknown' });
   }
   return value;
 }

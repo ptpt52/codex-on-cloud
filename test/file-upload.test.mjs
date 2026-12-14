@@ -191,10 +191,13 @@ test('HTTPS uploads require a complete success reply from the file helper', asyn
   assert.equal((await unknown.json()).outcome, 'unknown');
   assert.equal(uploads, 1);
   complete = true;
+  const mismatched = await app.request('/api/files/upload.bin', { method: 'PUT', raw: 'abc' });
+  assert.equal(mismatched.status, 502);
+  assert.equal((await mismatched.json()).outcome, 'unknown');
   const saved = await upload();
   assert.equal(saved.status, 200);
   assert.deepEqual(await saved.json(), { ok: true, name: 'upload (2).bin', size: 3 });
-  assert.equal(uploads, 2);
+  assert.equal(uploads, 3);
 });
 
 test('guest rename consumes a new file quota while versioned replacement credits only its original file', async t => {

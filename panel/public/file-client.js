@@ -111,7 +111,7 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
   if(entry.sinkReady)await entry.sinkReady;
   if(active!==entry)return;
   if(entry.sink){try{await entry.sink.close();}catch(err){cancel(entry,err);return;}if(active===entry)settle(null);}
-  else settle(null,entry.direction==='download'?entry.buffer.blob():uploadResult({ok:true,name:value.name}));
+  else settle(null,entry.direction==='download'?entry.buffer.blob():uploadResult({ok:true,name:value.name,size:value.size},entry,entry.uploadMode));
  }});
  function cancel(entry,reason){
   if(active!==entry)return;
@@ -131,7 +131,7 @@ export function createFileClient(channel, failed = () => {}, { window = 4, maxDo
   wire.resetMetrics();
   return new Promise((resolve,reject)=>{
    const abort=()=>cancel(entry,signal?.reason||unknown());
-   const entry=active={id:++id,direction,size,file,sink:prepareSink?undefined:sink,prepareSink,helper:!!helper,received:0,readMs:0,started:false,endSent:false,readController:direction==='upload'?new AbortController():undefined,signal,abort,progress,resolve,reject,timer:setTimeout(abort,direction==='download'&&size>FILE_MAX?FILE_DOWNLOAD_TIMEOUT:300000)};
+   const entry=active={id:++id,direction,name,size,file,uploadMode:upload?.mode,sink:prepareSink?undefined:sink,prepareSink,helper:!!helper,received:0,readMs:0,started:false,endSent:false,readController:direction==='upload'?new AbortController():undefined,signal,abort,progress,resolve,reject,timer:setTimeout(abort,direction==='download'&&size>FILE_MAX?FILE_DOWNLOAD_TIMEOUT:300000)};
    signal?.addEventListener('abort',abort,{once:true});
    try{wire.send({type:'start',id:entry.id,direction,name,size,...(window>4?{window}:{}),...(direction==='upload'?{upload:uploadOptions(upload)}:{}),...(helper?{helper}:{}),...(version?{version}:{})});}catch(err){settle(err);wire.close();}
   });
