@@ -291,3 +291,23 @@ test('a malformed node row cannot partially replace the last confirmed list', as
     await expect(page.locator('#status')).toContainText('列表已刷新');
   } finally { await h.close(); }
 });
+
+test('a failed page change keeps refresh on the visible page and allows retry', async ({ page }) => {
+  const h = await gatewayHTTPFixture(); await h.add(1);
+  try {
+    const [node] = h.storage.value.nodes;
+    h.storage.value.nodes = Array.from({ length: 17 }, (_, i) => ({ ...node, id: String(i).padStart(32, '0'), name: '节点' + i }));
+    await page.route('**/__nodes/api/probe', route => route.fulfill({ json: { ready: true } }));
+    await control(page, h);
+    await page.route('**/__nodes/api/nodes?offset=16', route => route.fulfill({ status: 503, json: { error: '翻页失败' } }), { times: 1 });
+    await page.locator('#next').click();
+    await expect(page.locator('#status')).toHaveText('翻页失败');
+    await page.locator('#refresh').click();
+    await expect(page.locator('#status')).toContainText('列表已刷新');
+    expect(await page.locator('#page').textContent()).toBe('第 1 页');
+    await page.locator('#next').click();
+    await expect(page.locator('#page')).toHaveText('第 2 页');
+    await page.locator('#previous').click();
+    await expect(page.locator('#page')).toHaveText('第 1 页');
+  } finally { await h.close(); }
+});

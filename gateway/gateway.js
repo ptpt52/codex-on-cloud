@@ -88,16 +88,18 @@ async function probes(epoch) {
     }));
   } finally { if (probeController === controller) probeController = undefined; }
 }
-async function load(probe = true) {
+async function load(probe = true, requestedOffset = offset) {
   if (suspended) return;
   stopProbes();
   const epoch = ++generation; loading = true; update();
   try {
-    const value = await api('nodes?offset=' + offset); if (epoch !== generation) return;
+    const value = await api('nodes?offset=' + requestedOffset); if (epoch !== generation) return;
     if (value?.version !== 1 || !validRows(value.nodes) || !value.nodes.every(node => ['terminal', 'desktop'].includes(node.mode))
       || typeof value.csrf !== 'string' || !Number.isSafeInteger(value.revision) || !Number.isSafeInteger(value.total) || value.total < 0
-      || value.nodes.length !== Math.min(16, Math.max(0, value.total - offset)) || value.next !== (offset + 16 < value.total ? offset + 16 : null)
+      || value.nodes.length !== Math.min(16, Math.max(0, value.total - requestedOffset)) || value.next !== (requestedOffset + 16 < value.total ? requestedOffset + 16 : null)
       || (value.activeId !== null && !validId(value.activeId))) throw Error('节点列表响应无效');
+    if (requestedOffset !== offset) message('');
+    offset = requestedOffset;
     state = value; csrf = value.csrf; $('boot-status').hidden = true; $('login').hidden = true; $('workspace').hidden = $('logout').hidden = false; render();
     if (probe) void probes(epoch);
     return true;
@@ -126,8 +128,8 @@ $('logout').addEventListener('click', async () => {
   finally { if (current(epoch)) { busy = false; update(); } }
 });
 $('refresh').addEventListener('click', () => { const epoch = lifecycle; message('正在刷新节点状态…'); void load().then(loaded => { if (loaded && current(epoch)) message('列表已刷新；状态为最近一次检查结果。'); }); });
-$('previous').addEventListener('click', () => { if (!busy && offset) { offset = Math.max(0, offset - 16); void load(); } });
-$('next').addEventListener('click', () => { if (!busy && state?.next !== null) { offset = state.next; void load(); } });
+$('previous').addEventListener('click', () => { if (!busy && offset) void load(true, Math.max(0, offset - 16)); });
+$('next').addEventListener('click', () => { if (!busy && state && state.next !== null) void load(true, state.next); });
 $('cancel').addEventListener('click', closeConfirmation); $('confirmation').addEventListener('cancel', event => { event.preventDefault(); closeConfirmation(); });
 $('confirmation').addEventListener('keydown', event => { if (event.key === 'Enter' && document.activeElement !== $('accept')) { event.preventDefault(); closeConfirmation(); } });
 $('accept').addEventListener('click', async () => {
