@@ -247,3 +247,24 @@ test('a state snapshot collected before locking cannot reopen the desktop', asyn
     expect(claims).toBe(1); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('an incomplete lock response reports uncertainty and never repeats the request', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let locks = 0;
+  try {
+    await configure(app);
+    await login(page, app); await unlock(page);
+    await page.route('**/api/security/lock', route => ++locks === 1 ? route.fulfill({ json: { ok: true } }) : route.continue());
+    await page.locator('#toggle-controls-button').click();
+    const lock = page.locator('#screen-lock-button');
+    const checked = page.waitForResponse(response => response.url().endsWith('/api/state'));
+    await lock.click();
+    await expect(page.locator('#toast')).toContainText('锁定结果未知');
+    expect((await checked).ok()).toBe(true);
+    await expect(lock).toBeEnabled();
+    expect(locks).toBe(1);
+    await lock.click();
+    await expect(page.locator('#connection-status')).toContainText('屏幕已锁定');
+    await expect(page.locator('#desktop-frame')).toBeHidden();
+    expect(locks).toBe(2); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});

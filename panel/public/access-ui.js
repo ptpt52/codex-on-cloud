@@ -1,6 +1,6 @@
 import { entryURL } from './entry-path.js';
 
-export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabled, claim, changed, activity = () => {}, toast }) {
+export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabled, claim, changed, recheck, activity = () => {}, toast }) {
   const $ = id => document.getElementById(id), dialog = $('access-dialog'), unlockDialog = $('unlock-dialog'), confirmation = $('access-confirm');
   const lockButton = $('screen-lock-button');
   const retry = $('access-retry');
@@ -92,7 +92,10 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
       const value = await api('/api/security/lock', { method: 'POST', body: {}, signal: AbortSignal.timeout(15000) });
       changed(value.access);
     } catch (error) {
-      if (allowed()) toast(error.outcome === 'rejected' ? error.message : '锁定结果未知，请查看连接状态确认。', true);
+      if (allowed()) {
+        toast(error.outcome === 'rejected' ? error.message : '锁定结果未知，请查看连接状态确认。', true);
+        if (error.outcome !== 'rejected') await recheck();
+      }
     } finally { locking = false; update(); activity(); }
   });
   function confirmUpdate(enabled) {

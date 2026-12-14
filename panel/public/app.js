@@ -937,6 +937,8 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
     if (response.status !== 200 || data.ok !== true || !unchanged &&
         (!validAccess(data.access) || !data.access.full || data.access.requiresUnlock || data.access.role !== 'admin')) throw invalidResponse();
   }
+  if (path === '/api/security/lock' && (response.status !== 200 || data.ok !== true || !validAccess(data.access) ||
+      data.access.full || !data.access.requiresUnlock || !data.access.screenLockEnabled)) throw invalidResponse();
   if (path === '/api/logout' && (response.status !== 200 || data.ok !== true)) throw Error('退出未确认，请刷新页面核对登录状态。');
   if (path === '/api/state' && !signal?.aborted) panelRoute = 'https';
   return data;
@@ -2184,7 +2186,8 @@ createWorkspaceLifetime(window, { features: [fileWorkbench, clipboardUI], onHide
 
 accessUI = createAccessUI({ api, allowed: () => loggedIn && owned && permissions.role !== 'temporary' && !accessExpired,
   canUnlock: () => loggedIn && permissions.canClaim && !accessExpired, needsUnlock: () => permissions.requiresUnlock,
-  lockEnabled: () => permissions.screenLockEnabled, claim, changed: updateAccess, activity: () => { renderInputControls(); scheduleViewport(); }, toast });
+  lockEnabled: () => permissions.screenLockEnabled, claim, changed: updateAccess,
+  recheck: () => { stopPolling(); return poll(); }, activity: () => { renderInputControls(); scheduleViewport(); }, toast });
 forwardingUI = createForwardUI({ api, hints: () => directHints.value, allowed: () => loggedIn && !accessExpired && nodeOnline() && panelState === 'online',
   prepareDownloads: () => { if (serviceProtocol !== 1 || !rtcConfig?.webrtc) return false; serviceLink.start(); return serviceLink.state.issue === 'connecting' || serviceLink.transport?.features?.helperDownloadsProtocol === 1; },
   downloadClient: () => serviceLink.helperFiles, downloadRoute: () => serviceLink.state.route, saveDownload: saveDirectFile,
