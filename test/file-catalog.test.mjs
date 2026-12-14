@@ -76,7 +76,7 @@ test('invalid or oversized catalogs cannot replace an existing snapshot', async 
 test('browser page assembly accepts legacy lists but never publishes partial or inconsistent catalogs', async () => {
   const legacy = listing(3); assert.equal(await readFilePages(async () => legacy), legacy);
   const first = { ...listing(1), filePageProtocol: 1, snapshot: 'a'.repeat(32), offset: 0, total: 2, next: 'a'.repeat(32) + '.1' };
-  const last = { ...first, offset: 1, next: null };
+  const last = { ...first, offset: 1, next: null, files: [listing(2).files[1]] };
   for (const changed of [{ snapshot: 'b'.repeat(32) }, { total: 3 }, { offset: 0 }, { quotaProtocol: 0 }, { files: [] }, { next: 'invalid' }, { filePageProtocol: undefined }]) {
     let calls = 0; await assert.rejects(readFilePages(async () => ++calls === 1 ? first : { ...last, ...changed })); assert.equal(calls, 2);
   }
@@ -125,7 +125,7 @@ test('1000 long filenames stay on real service DTLS, keep legacy HTTP and fresh 
 
 test('invalid metadata on a later page rejects the entire snapshot without confirming it', async () => {
   const snapshot = 'a'.repeat(32), file = { name: 'kept', size: 0 };
-  const first = { filePageProtocol: 1, snapshot, offset: 0, total: 2, next: snapshot + '.1', files: [file] };
+  const first = { filePageProtocol: 1, snapshot, offset: 0, total: 2, next: snapshot + '.1', files: [{ ...file, name: 'first' }] };
   for (const invalid of [null, { ...file, name: 42 }, { ...file, size: -1 }, { ...file, size: 1.5 }, { ...file, version: 'invalid' }]) {
     const events = [];
     await assert.rejects(readFilePages(async page => page === '1' ? first : { ...first, offset: 1, next: null, files: [invalid] },
@@ -134,4 +134,14 @@ test('invalid metadata on a later page rejects the entire snapshot without confi
     assert.equal(events[0].outcome, 'rejected');
     assert.equal(events[0].reason, 'protocol');
   }
+});
+
+test('a repeated filename cannot stand in for a missing entry in the same or a later page', async () => {
+  const snapshot = 'a'.repeat(32), file = { name: 'report.txt', size: 1, version: 'b'.repeat(64) };
+  const other = { ...file, size: 2, version: 'c'.repeat(64) };
+  const first = { filePageProtocol: 1, snapshot, offset: 0, total: 2, next: snapshot + '.1', files: [file] };
+  await assert.rejects(readFilePages(async () => ({ files: [file, other] })), /文件列表响应无效/);
+  await assert.rejects(readFilePages(async page => page === '1' ? first : { ...first, offset: 1, next: null, files: [other] }), /文件列表响应无效/);
+  const distinct = [file, { ...file, name: 'Report.txt' }];
+  assert.deepEqual((await readFilePages(async () => ({ files: distinct }))).files, distinct);
 });

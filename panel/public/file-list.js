@@ -9,7 +9,7 @@ export const validFilePage = page => typeof page === 'string' && /^(?:1|[a-f0-9]
 export async function readFilePages(request, signal, report = () => {}) {
   let page = '1', first, files = [];
   let pages = 0, outcome = 'rejected', reason = 'protocol';
-  const started = performance.now();
+  const started = performance.now(), names = new Set();
   async function read(page) {
     const remaining = FILE_LIST_TIMEOUT - (performance.now() - started);
     const total = remaining <= FILE_PAGE_LIMITS.timeoutMs, controller = new AbortController();
@@ -34,9 +34,12 @@ export async function readFilePages(request, signal, report = () => {}) {
       signal?.throwIfAborted();
       // Validate the entire page before exposing it to the list or upload
       // preflight. Unsupported Unix names still render with disabled actions.
-      if (!Array.isArray(value?.files) || value.files.length > FILE_PAGE_LIMITS.items ||
-          value.files.some(file => typeof file?.name !== 'string' || !file.name || !Number.isSafeInteger(file.size) || file.size < 0 ||
-            file.version !== undefined && !validFileVersion(file.version))) throw Error('文件列表响应无效，请手动刷新');
+      if (!Array.isArray(value?.files) || files.length + value.files.length > FILE_PAGE_LIMITS.items) throw Error('文件列表响应无效，请手动刷新');
+      for (const file of value.files) {
+        if (typeof file?.name !== 'string' || !file.name || names.has(file.name) || !Number.isSafeInteger(file.size) || file.size < 0 ||
+            file.version !== undefined && !validFileVersion(file.version)) throw Error('文件列表响应无效，请手动刷新');
+        names.add(file.name);
+      }
       if (count === 0 && value.filePageProtocol === undefined) { files = value.files; outcome = 'confirmed'; return value; }
       if (value.filePageProtocol !== 1 || !/^[a-f0-9]{32}$/.test(value.snapshot || '') || !Number.isInteger(value.total) || value.total < 0 || value.total > FILE_PAGE_LIMITS.items ||
           value.offset !== files.length || value.files.length > FILE_PAGE_LIMITS.pageItems || files.length + value.files.length > value.total) throw Error('文件列表分页无效，请手动刷新');
