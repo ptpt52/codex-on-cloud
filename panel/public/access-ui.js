@@ -33,7 +33,13 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     $('temporary-password').required = temporaryEnabled && !!current && (!current.temporary.enabled || $('temporary-username').value.trim() !== current.temporary.username);
     for (const [id, section, label] of [['screen-lock-save', 'screen', '保存屏幕锁'], ['temporary-save', 'temporary', '保存临时账号']]) $(id).textContent = busy && savingSection === section ? '正在保存…' : label;
     for (const form of dialog.querySelectorAll('.access-form')) form.setAttribute('aria-busy', String(loading || busy));
-    if (!current) for (const id of ['screen-lock-current', 'temporary-state']) { $(id).textContent = loading ? '正在读取' : '未读取'; $(id).dataset.active = 'false'; }
+    if (!current) {
+      $('temporary-current').textContent = '';
+      for (const id of ['screen-lock-current', 'temporary-state']) {
+        $(id).textContent = loading ? '正在读取' : '未读取';
+        $(id).dataset.active = 'false';
+      }
+    }
     $('temporary-copy').disabled = busy || loading || !sharedCredential || !allowed();
     $('unlock-submit').disabled = unlocking || !canUnlock();
   }

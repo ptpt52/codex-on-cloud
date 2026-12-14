@@ -423,3 +423,20 @@ test('disabled password fields are never submitted when turning access features 
     await expect(page.locator('#screen-lock-password')).toHaveJSProperty('required', true);
   } finally { await app.close(); }
 });
+
+test('a failed access reload does not advertise the previous temporary account as active', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await openAccessSettings(page, app); await submitVisitor(page);
+    await expect(page.locator('#temporary-current')).toContainText('当前有效');
+    await page.locator('#access-close').click();
+    await page.route('**/api/security', route => route.fulfill({ status: 503, json: { error: '暂不可用' } }), { times: 1 });
+    await page.locator('#access-settings-button').click();
+    await expect(page.locator('#access-retry')).toBeVisible();
+    expect(await page.locator('#temporary-current').textContent()).not.toContain('当前有效');
+    await expect(page.locator('#temporary-state')).toHaveText('未读取');
+    await page.locator('#access-retry').click();
+    await expect(page.locator('#temporary-current')).toContainText('当前有效');
+    await expect(page.locator('#temporary-copy')).toBeDisabled();
+  } finally { await app.close(); }
+});
