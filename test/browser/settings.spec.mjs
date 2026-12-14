@@ -294,3 +294,27 @@ test('terminal window actions preserve unsaved resolution edits', async ({ page 
     expect(app.managementStats).toMatchObject({ saves: 0, restarts: 0, maximizes: 1, restores: 1 });
   } finally { await app.close(); }
 });
+
+for (const action of ['terminal-display', 'apply']) test('missing desktop job acknowledgement for ' + action + ' blocks repeat until refresh', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  let writes = 0;
+  try {
+    await open(page, app);
+    const restart = action === 'apply';
+    if (restart) {
+      await page.locator('#resolution-preset').selectOption('1920x1600');
+      await page.locator('#save-desktop-settings').click();
+      await page.locator('#confirm-desktop-restart').check();
+    }
+    await page.route('**/api/desktop/' + action, route => { writes++; return route.fulfill({ json: {} }); });
+    await page.locator(restart ? '#apply-desktop-settings' : '#maximize-terminal').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('结果未确认', { timeout: 2000 });
+    await expect(page.locator('#confirm-desktop-restart')).not.toBeChecked();
+    await expect(page.locator('#maximize-terminal')).toBeDisabled();
+    await page.locator('#refresh-desktop-settings').click();
+    await expect(page.locator('#maximize-terminal')).toBeEnabled();
+    await expect(page.locator('#apply-desktop-settings')).toBeDisabled();
+    expect(writes).toBe(1);
+    expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});

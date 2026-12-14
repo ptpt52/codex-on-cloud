@@ -1981,6 +1981,7 @@ async function settingsAction(path, body) {
   const expected = { width: desktopSettings.saved.width, height: desktopSettings.saved.height };
   if (live) { viewportController = controller; viewportResizing = true; renderInputControls(); }
   const pausesInput = path.endsWith('/apply');
+  const jobType = pausesInput ? 'apply' : path.endsWith('/terminal-display') ? 'terminal' : null;
   if (pausesInput) { maintenancePending = true; controlsState = { ...controlsState, maintenance: true }; renderConnection(); }
   settingsLoadError = '';
   settingsActionStatus = {
@@ -2001,7 +2002,11 @@ async function settingsAction(path, body) {
       viewportApplied = '';
       await waitForViewport(result.actual, controller.signal);
     }
-    if (result.job) {
+    if (jobType) {
+      const job = result?.job;
+      if (job?.type !== jobType || job.status !== 'running' || typeof job.id !== 'string' || !/^[a-f0-9]{24}$/.test(job.id)) {
+        throw Error('桌面操作响应无效');
+      }
       desktopSettings = { ...desktopSettings, job: result.job, busy: true };
       settingsActionStatus = '';
     }
@@ -2009,12 +2014,14 @@ async function settingsAction(path, body) {
     stopSettingsPolling();
     await loadDesktopSettings(path !== '/api/desktop/terminal-display');
     if (live) settingsActionStatus = '分辨率已立即应用，当前任务保留，无需重启。';
-    else if (!result.job) settingsActionStatus = '服务器分辨率已保存，需显式应用。';
+    else if (saving) settingsActionStatus = '服务器分辨率已保存，需显式应用。';
   } catch (error) {
-    if (saving && (!error.status || error.status >= 500 || error.outcome === 'unknown')) {
+    if ((saving || jobType) && (!error.status || error.status >= 500 || error.outcome === 'unknown')) {
       // Preserve the draft until the user reconciles against a fresh read.
       settingsActionStatus = '';
-      settingsLoadError = '分辨率保存结果未确认，请刷新设置核对。不会自动重试或重启桌面。';
+      $('confirm-desktop-restart').checked = false;
+      settingsLoadError = saving ? '分辨率保存结果未确认，请刷新设置核对。不会自动重试或重启桌面。'
+        : '桌面操作结果未确认，请刷新设置核对。不会自动重试。';
       return;
     }
     if (live && !controller.signal.aborted && (!error.status || error.status >= 500)) {
