@@ -9,6 +9,32 @@ const mask = prefix => Array.from({ length: 4 }, (_, i) => Math.max(0, Math.min(
 const endpoint = c => c.serial ? `${c.serial.path} @ ${c.serial.baud}` : `${c.targetHost.includes(':') ? '[' + c.targetHost + ']' : c.targetHost}:${c.targetPort}`;
 const node = (tag, text = '', className = '') => { const n = document.createElement(tag); n.textContent = text; n.className = className; return n; };
 
+const validId = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
+function validInventory(info) {
+  if (info == null) return true;
+  return Array.isArray(info.serialPorts) && info.serialPorts.length <= 128 && info.serialPorts.every(port => typeof port === 'string') &&
+    Array.isArray(info.interfaces) && info.interfaces.length <= 128 && info.interfaces.every(iface =>
+      typeof iface?.name === 'string' && Array.isArray(iface.addresses) && iface.addresses.length <= 32 &&
+      iface.addresses.every(ip => typeof ip?.address === 'string' && Number.isInteger(ip.prefix) && ip.prefix >= 0 && ip.prefix <= 32));
+}
+function validAgentSnapshot(value, managing) {
+  const list = value?.agents;
+  if (value?.protocol !== 2 || !Array.isArray(list) || list.length > 8 || (managing ? list.length !== 8 : value.readOnly !== true)) return false;
+  for (const [index, agent] of list.entries()) {
+    if (!validId(agent?.id) || !Number.isSafeInteger(agent.keyRevision) || agent.keyRevision < 1 ||
+        !Number.isInteger(agent.slot) || agent.slot < 1 || agent.slot > 8 || agent.name !== '助手' + agent.slot) return false;
+    if (!managing) continue;
+    const rules = agent.rules;
+    if (agent.slot !== index + 1 || typeof agent.online !== 'boolean' || !validInventory(agent.inventory) ||
+        !Array.isArray(rules) || rules.length > 16 || rules.some(rule => !validId(rule?.id) || !Number.isSafeInteger(rule.revision) || rule.revision < 1 ||
+          typeof rule.name !== 'string' || typeof rule.enabled !== 'boolean' || !Number.isInteger(rule.config?.localPort) ||
+          (rule.config.serial ? typeof rule.config.serial.path !== 'string' : typeof rule.config.targetHost !== 'string') ||
+          (rule.mapping?.state === 'active' && typeof rule.mapping.direct?.available !== 'boolean')) ||
+        new Set(rules.map(rule => rule.id)).size !== rules.length) return false;
+  }
+  return new Set(list.map(agent => agent.id)).size === list.length && new Set(list.map(agent => agent.slot)).size === list.length;
+}
+
 export function createForwardAgentsUI({ api, allowed, canManage = () => true, visible, hints }) {
   const $ = id => document.getElementById(id), editor = $('forward-rule-dialog'), confirmation = $('forward-agent-confirm');
   const form = $('forward-form');
@@ -16,7 +42,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   let inventorySignature = '', layoutFrame = 0, rowsAgent = '', permitted = false, managing = false, statusKnown = false, keyCopyAttempt = null;
   const rows = new Map(), tabs = [];
   const live = () => allowed() && visible(), selected = () => agents.find(a => a.id === selectedId);
-  const message = text => { $('forward-agent-status').textContent = text; };
+  let readError = false;
+  const message = (text, failedRead = false) => { readError = failedRead; $('forward-agent-status').textContent = text; };
   const currentRule = id => selected()?.rules.find(r => r.id === id);
   const busy = () => !!pending;
   function clearKey() { keyCopyAttempt = null; keyRevision = 0; keyRequest?.abort(); keyRequest = null; $('forward-agent-key').value = ''; }
@@ -116,7 +143,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       const value = await api('/api/forward/agents', { signal: request.signal });
       if (reading !== request || epoch !== generation || !live()) return;
       request.signal.throwIfAborted();
-      if (value.protocol !== 2 || !Array.isArray(value.agents) || value.agents.length > 8 || value.agents.some(a => !Number.isInteger(a.slot) || a.slot < 1 || a.slot > 8 || a.name !== '助手' + a.slot) || new Set(value.agents.map(a => a.slot)).size !== value.agents.length || (canManage() ? value.agents.length !== 8 || value.agents.some((a, i) => a.slot !== i + 1) : value.readOnly !== true)) throw Error('固定助手配置无效，请检查节点版本');
+      if (!validAgentSnapshot(value, canManage())) throw Error('固定助手配置无效，请检查节点版本');
+      if (readError) message('');
       agents = value.agents; statusKnown = true;
       const agent = agents.find(a => a.slot === selectedSlot) || agents[0];
       if (selectedId !== (agent?.id || '')) { selectedId = agent?.id || ''; selectedSlot = agent?.slot || 1; clearKey(); }
@@ -124,7 +152,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     } catch (error) {
       if (epoch === generation && reading === request && live()) {
         statusKnown = false; render(); update();
-        message(request.signal.aborted ? '助手状态更新超时，请刷新列表确认。' : error.message);
+        message(request.signal.aborted ? '助手状态更新超时，请刷新列表确认。' : error.message, true);
       }
     }
     finally { clearTimeout(timeout); if (reading === request) reading = null; }
@@ -136,7 +164,7 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     try {
       const value = await api('/api/forward/agents/' + path, { method: 'POST', body, signal: request.signal });
       if (epoch !== generation || selectedId !== id || !live()) return null;
-      if (path === 'rule' && (typeof value?.id !== 'string' || !/^[a-f0-9]{32}$/.test(value.id) ||
+      if (path === 'rule' && (!validId(value?.id) ||
           (body.id !== undefined && value.id !== body.id) || value.revision !== (body.revision ?? 0) + 1 ||
           value.name !== body.name || value.enabled !== body.enabled || value.config?.localPort !== body.config.localPort)) {
         throw Error('规则保存响应不完整');

@@ -210,3 +210,26 @@ test('a stale helper refresh cannot undo the rule list received after a save', a
     await expect(page.locator('#forward-agent-rules')).toContainText('新增映射');
   } finally { await app.close(); }
 });
+
+test('a malformed helper snapshot keeps the last rule list and does not stop polling', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' }), errors = [];
+  page.on('pageerror', error => errors.push(error.name));
+  try {
+    await login(page, app); await open(page); await add(page, '保留旧规则');
+    let bad = true;
+    await page.route('**/api/forward/agents', async route => {
+      if (!bad) return route.continue();
+      const response = await route.fetch(), json = await response.json();
+      json.agents[0].rules = null;
+      await route.fulfill({ response, json });
+    });
+    await page.locator('#forward-refresh').click();
+    await expect(page.locator('#forward-agent-status')).toContainText('固定助手配置无效');
+    await expect(page.locator('#forward-agent-connection')).toHaveText('助手状态未确认');
+    await expect(page.locator('#forward-agent-rules')).toContainText('保留旧规则');
+    bad = false;
+    await expect(page.locator('#forward-agent-connection')).toHaveText('助手离线', { timeout: 9000 });
+    await expect(page.locator('#forward-agent-status')).toHaveText('');
+    expect(errors).toEqual([]);
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});
