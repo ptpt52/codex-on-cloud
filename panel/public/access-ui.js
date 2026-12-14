@@ -119,7 +119,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     busy = true; savingSection = temporary ? 'temporary' : 'screen'; $('access-status').textContent = temporary ? '正在保存临时账号…' : '正在保存屏幕锁…'; update(); const request = new AbortController(); controller = request;
     try {
       const value = await api(path, { method: 'POST', body, signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
-      $('screen-lock-password').value = $('temporary-password').value = ''; render(value); changed(value.access);
+      clearPasswords(); render(value); changed(value.access);
       if (dialog.open) { $('access-status').textContent = temporary ? '临时账号设置已保存。' : '屏幕锁设置已保存。'; sharedCredential = temporary && body.enabled && body.password ? { username: value.temporary.username, password: body.password, expires: value.temporary.expires } : null; }
       if (needsUnlock()) { toast('屏幕锁已更新，请输入锁密码继续操作'); unlock(); }
     } catch (error) {

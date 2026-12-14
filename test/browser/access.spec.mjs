@@ -301,3 +301,33 @@ test('a delayed lock acknowledgement cannot retire a subsequently unlocked viewe
     expect(locks).toBe(1); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+async function openAccessSettings(page, app) {
+  await login(page, app);
+  await expect(page.locator('#connection-status')).toContainText('桌面在线');
+  await security(page);
+}
+
+async function submitVisitor(page) {
+  await page.locator('#temporary-enabled').check();
+  await page.locator('#temporary-username').fill('visitor');
+  await page.locator('#temporary-password').fill(guestPassword);
+  await page.locator('#temporary-save').click();
+}
+
+test('renewing temporary access clears manual sharing text with the old expiration', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await openAccessSettings(page, app);
+    await submitVisitor(page);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await page.locator('#temporary-copy').click();
+    await expect(page.locator('#temporary-share')).toBeVisible();
+    await page.locator('#temporary-save').click();
+    await page.locator('#access-confirm-accept').click();
+    await expect(page.locator('#access-status')).toContainText('临时账号设置已保存');
+    expect(await page.locator('#temporary-share').evaluate(input => input.value.length)).toBe(0);
+    await expect(page.locator('#temporary-share')).toBeHidden();
+    await expect(page.locator('#temporary-copy')).toBeDisabled();
+  } finally { await app.close(); }
+});
