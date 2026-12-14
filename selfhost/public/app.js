@@ -92,7 +92,7 @@ function makeRow(id) {
     button.addEventListener('click', () => { const item = keys.find(k => k.id === id); more.open = false; if (item) openAction(action, item, summary); }); menu.append(button);
   }
   more.append(summary, menu); more.addEventListener('toggle', () => { if (more.open) for (const other of document.querySelectorAll('.node-more[open]')) if (other !== more) other.open = false; schedule(); }); actions.append(enter, copy, more); row.append(info, meta, actions);
-  return { row, name, path, state, expiry, enter, menu };
+  return { row, name, path, state, expiry, enter, menu, more };
 }
 function render() {
   const query = $('search').value.trim().toLocaleLowerCase(), filter = $('filter').value;
@@ -118,7 +118,10 @@ function render() {
     if (expected !== p.row) { const focused = p.row.contains(document.activeElement) ? document.activeElement : null; $('key-list').insertBefore(p.row, expected); focused?.focus({ preventScroll: true }); }
     previous = p.row;
   }
-  for (const [id, parts] of rows) if (!visible.has(id)) parts.row.hidden = true;
+  for (const [id, parts] of rows) if (!visible.has(id)) {
+    // Keyboard filtering can hide the open menu without an outside click.
+    parts.more.open = false; parts.row.hidden = true;
+  }
   $('empty').hidden = keys.length !== 0; $('no-results').hidden = keys.length === 0 || filtered.length !== 0; $('result-count').textContent = '显示 ' + filtered.length + ' / ' + keys.length + ' 个'; permissions();
 }
 function resetDialog(dialog) {

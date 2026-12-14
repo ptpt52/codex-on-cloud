@@ -508,3 +508,22 @@ for (const accepted of [true, false]) test(`an unconfirmed logout hides manageme
     expect(writes).toBe(1);
   } finally { await h.close(); }
 });
+
+test('filtering out an open node menu resumes overview polling without a pointer click', async ({ page }) => {
+  await page.clock.install();
+  const h = await adminFixture();
+  try {
+    await h.center.registry.createKey({ name: '原节点', slug: 'before' });
+    await loginAdmin(page, h.origin);
+    const menu = page.locator('.node-more').first();
+    await menu.locator('summary').press('Enter');
+    await expect(menu).toHaveAttribute('open', '');
+    await page.locator('#search').fill('after');
+    await expect(page.locator('#no-results')).toBeVisible();
+    await h.center.registry.createKey({ name: '新节点', slug: 'after' });
+    await page.clock.fastForward(5100);
+    await expect(page.locator('.node-row:visible')).toContainText('新节点', { timeout: 1800 });
+    await page.locator('#search').clear();
+    await expect(page.locator('.node-more[open]')).toHaveCount(0);
+  } finally { await h.close(); }
+});
