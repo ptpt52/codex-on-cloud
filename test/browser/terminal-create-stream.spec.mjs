@@ -5,7 +5,7 @@ import { closePanels, openInput, openTools, waitForTerminalLayout } from './ui.m
 test.use({ serviceWorkers: 'block' });
 
 async function setup(page, { direct = false, legacy = false, terminalHook, desktopHook } = {}) {
-  await page.addInitScript(({ legacy }) => {
+  await page.addInitScript(({ legacy, direct }) => {
     if (window === parent) {
       localStorage.setItem('codex-cloud.display.v1', JSON.stringify({ layout: 2, mode: 'terminal', zoom: 'width', collapsed: true, terminalInputCollapsed: true }));
       window.createStats = { peers: 0, sockets: 0, commands: 0, replies: 0, states: 0 };
@@ -42,8 +42,16 @@ async function setup(page, { direct = false, legacy = false, terminalHook, deskt
         super(...args); if (new URL(this.url).pathname !== '/session/connect') return;
         parent.createStats.sockets++;
         this.addEventListener('message', event => {
-          if (!legacy || !event.isTrusted || typeof event.data !== 'string') return;
-          const value = JSON.parse(event.data); if (value.type !== 'welcome') return;
+          if (!event.isTrusted || typeof event.data !== 'string') return;
+          const value = JSON.parse(event.data);
+          // Direct scenarios require actual promotion. A fast loopback relay
+          // can otherwise win both route samples on a busy browser runner.
+          if (direct && value.type === 'pong') {
+            event.stopImmediatePropagation();
+            setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: event.data })), 250);
+            return;
+          }
+          if (!legacy || value.type !== 'welcome') return;
           event.stopImmediatePropagation(); delete value.terminalCreate;
           this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
         });
@@ -51,7 +59,7 @@ async function setup(page, { direct = false, legacy = false, terminalHook, deskt
         this.send = text => { if (JSON.parse(text).action === 'create-terminal') parent.createStats.commands++; send(text); };
       }
     };
-  }, { legacy });
+  }, { legacy, direct });
   const app = await fixture({ mode: 'terminal', maxTerminals: 8, seamless: true, fastConnect: true, webrtc: direct, terminalHook, desktopHook });
   await page.goto(app.config.origin); await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
   await expect(page.locator('#connection-status')).toContainText('终端在线');
