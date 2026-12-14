@@ -190,3 +190,23 @@ test('saving one inline rename preserves drafts for other terminal identities', 
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('quick creation leaves the separate terminal manager name draft intact', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', maxTerminals: 4 });
+  try {
+    await login(page, app); await manager(page);
+    const draft = page.locator('#new-terminal-name');
+    await draft.fill('稍后再建');
+    await page.locator('#close-terminals').click(); await closePanels(page);
+    const tab = page.locator('#terminal-tabs [data-terminal-choice=new]');
+    if (await tab.isVisible()) await tab.click();
+    else {
+      await page.locator('#terminal-session-button').click();
+      await page.locator('#terminal-switch-list [data-terminal-choice=new]').click();
+    }
+    await expect(page.locator('#input-terminal')).toHaveValue('aux1');
+    await manager(page); await expect(page.locator('.terminal-row')).toHaveCount(2);
+    expect(await draft.inputValue()).toBe('稍后再建');
+    await expect(page.locator('#terminal-list')).not.toContainText('稍后再建');
+  } finally { await app.close(); }
+});

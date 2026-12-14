@@ -1588,7 +1588,7 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     updateTerminalCatalog(result, retainConnection ? undefined : body ? result.opened : undefined);
     if (body?.action === 'open') desktopFocusFailureKey = '';
     clearTimeout(timeout);
-    if (body?.action === 'create') $('new-terminal-name').value = '';
+    if (body?.action === 'create' && body.terminalId === undefined && newTerminalName.value === body.name) newTerminalName.value = '';
     $('terminals-status').textContent = `${body ? '终端操作已完成。' : ''}共 ${terminalCatalog.length} / ${maxTerminals} 个终端。`;
     renderTerminalList(previousCatalog);
     if (retainConnection) {
