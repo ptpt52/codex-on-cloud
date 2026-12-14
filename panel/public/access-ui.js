@@ -143,9 +143,17 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     }
     finally { busy = false; savingSection = ''; if (controller === request) controller = null; update(); }
   }
-  $('screen-lock-form').addEventListener('submit', event => { event.preventDefault(); void save('/api/security/screen-lock', { enabled: $('screen-lock-enabled').checked, password: $('screen-lock-password').value }); });
+  $('screen-lock-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const enabled = $('screen-lock-enabled').checked;
+    void save('/api/security/screen-lock', enabled ? { enabled, password: $('screen-lock-password').value } : { enabled });
+  });
   $('temporary-account-form').addEventListener('submit', event => {
-    event.preventDefault(); void save('/api/security/temporary-account', { enabled: $('temporary-enabled').checked, username: $('temporary-username').value.trim(), password: $('temporary-password').value, durationMs: Number($('temporary-duration').value) }, true);
+    event.preventDefault();
+    const enabled = $('temporary-enabled').checked;
+    void save('/api/security/temporary-account', enabled ? {
+      enabled, username: $('temporary-username').value.trim(), password: $('temporary-password').value, durationMs: Number($('temporary-duration').value),
+    } : { enabled }, true);
   });
   $('screen-lock-enabled').addEventListener('input', update);
   for (const id of ['temporary-enabled', 'temporary-username', 'temporary-password', 'temporary-duration']) $(id).addEventListener('input', () => { clearSharing(); update(); });

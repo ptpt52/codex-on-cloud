@@ -398,3 +398,28 @@ for (const save of ['temporary', 'screen']) test('saving ' + save + ' settings p
     expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('disabled password fields are never submitted when turning access features off', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  const submitted = [];
+  try {
+    await openAccessSettings(page, app);
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/security/')) {
+        const body = request.postDataJSON();
+        submitted.push({ enabled: body.enabled, sentPassword: !!body.password });
+      }
+    });
+    for (const id of ['screen-lock', 'temporary']) {
+      await page.locator('#' + id + '-enabled').check();
+      await page.locator('#' + id + '-password').fill(guestPassword);
+      await page.locator('#' + id + '-enabled').uncheck();
+      await expect(page.locator('#' + id + '-password')).toBeDisabled();
+      await page.locator('#' + id + '-save').click();
+      await expect(page.locator('#access-status')).toContainText(id === 'temporary' ? '临时账号设置已保存' : '屏幕锁设置已保存');
+    }
+    expect(submitted).toEqual(Array(2).fill({ enabled: false, sentPassword: false }));
+    await page.locator('#screen-lock-enabled').check();
+    await expect(page.locator('#screen-lock-password')).toHaveJSProperty('required', true);
+  } finally { await app.close(); }
+});
