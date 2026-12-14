@@ -119,3 +119,28 @@ test('touch targets remain separate and the narrow mobile layout stays within th
     }
   } finally { await app.close(); }
 });
+
+test('an unconfirmed logout does not hide a live workspace or retry the write', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  let logouts = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/logout')) logouts++; });
+  const logout = async () => {
+    await page.locator('#logout-button').click();
+    await page.locator('#accept-confirmation').click();
+  };
+  try {
+    await login(page, app);
+    await page.route('**/api/logout', route => route.fulfill({ json: { ok: false } }));
+    await logout();
+    await expect(page.locator('#toast')).toContainText('退出未确认');
+    await expect(page.locator('#login-view')).toBeHidden();
+    await expect(page.locator('#connection-status')).toHaveText('桌面在线');
+    expect((await page.request.get(app.config.origin + '/api/me')).status()).toBe(200);
+    expect(logouts).toBe(1);
+    await page.unroute('**/api/logout');
+    await logout();
+    await expect(page.locator('#login-view')).toBeVisible();
+    expect((await page.request.get(app.config.origin + '/api/me')).status()).toBe(401);
+    expect(logouts).toBe(2);
+  } finally { await app.close(); }
+});

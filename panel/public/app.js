@@ -923,6 +923,7 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
     if (['file_busy', 'file_exists'].includes(data.fileCode)) error.fileCode = data.fileCode;
     throw error;
   }
+  if (path === '/api/logout' && (response.status !== 200 || data.ok !== true)) throw Error('退出未确认，请刷新页面核对登录状态。');
   if (path === '/api/state' && !signal?.aborted) panelRoute = 'https';
   return data;
 }
