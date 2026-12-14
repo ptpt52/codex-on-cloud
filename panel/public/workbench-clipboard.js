@@ -51,7 +51,8 @@ export function createWorkbenchClipboard({ $, request, access, open, blocked, te
     try {
       const result = await request('/api/clipboard/read', { source }, controller.signal);
       if (clipboardController !== controller || !open() || !access()) return;
-      if (result.source !== source || typeof result.text !== 'string' || result.text.length > 32768 || result.text.includes('\0') || new TextEncoder().encode(result.text).length > 32768) throw new Error('远程文字格式或大小无效');
+      controller.signal.throwIfAborted();
+      if (result?.source !== source || typeof result.text !== 'string' || result.text.length > 32768 || result.text.includes('\0') || new TextEncoder().encode(result.text).length > 32768) throw new Error('远程文字格式或大小无效');
       clipboardText = result.text;
       $('clipboard-preview').value = result.text;
       $('clipboard-meta').textContent = `${source === 'clipboard' ? '远程剪贴板' : '选中文字'} · ${new TextEncoder().encode(result.text).length} 字节`;

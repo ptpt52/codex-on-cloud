@@ -193,3 +193,28 @@ test('pending clipboard permission keeps focus and a late denial respects subseq
     expect(await page.evaluate(() => window.copyCalls)).toBe(1);
   } finally { await app.close(); }
 });
+
+test('late clipboard content cannot fill the preview after a read deadline', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app); await open(page);
+    await page.clock.install();
+    await page.evaluate(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== '/api/clipboard/read') return original(url, options);
+        window.fetch = original;
+        return new Promise(resolve => options.signal.addEventListener('abort', () => {
+          resolve(Response.json({ source: 'clipboard', text: '过期的内容' }));
+        }, { once: true }));
+      };
+    });
+    await page.locator('#read-clipboard').click();
+    await page.clock.fastForward(8100);
+    await expect(page.locator('#read-clipboard')).toBeEnabled();
+    expect(await page.locator('#clipboard-preview').inputValue()).toBe('');
+    await expect(page.locator('#clipboard-status')).toContainText('读取超时');
+    await expect(page.locator('#copy-clipboard')).toBeDisabled();
+    expect(app.clipboardReads).toHaveLength(0);
+  } finally { await app.close(); }
+});
