@@ -804,6 +804,13 @@ async function loadDiagnostics() {
   try {
     const { tunnel, services, files } = await api('/api/diagnostics', { signal: controller.signal });
     if (diagnosticsController !== controller || !$('connection-dialog').open) return;
+    const count = value => Number.isSafeInteger(value) && value >= 0;
+    if (typeof tunnel?.available !== 'boolean' || typeof services?.available !== 'boolean' ||
+        (tunnel.available && (![tunnel.connections, tunnel.ipv4, tunnel.ipv6].every(count) ||
+          tunnel.ipv4 + tunnel.ipv6 !== tunnel.connections || !count(tunnel.checkedAt) || !Number.isFinite(new Date(tunnel.checkedAt).getTime()))) ||
+        (services.available && !['panel', 'manager', terminalOnly ? 'terminal' : 'actions'].every(key => typeof services[key]?.state === 'string'))) {
+      throw Error('诊断响应不完整，请刷新状态重试。');
+    }
     $('diag-tunnel').textContent = tunnel?.available ? tunnel.connections > 0 ? `已连接 · ${tunnel.connections} 条连接` : '未建立连接' : '诊断不可用';
     $('diag-families').textContent = tunnel?.available ? `${tunnel.ipv6} / ${tunnel.ipv4}` : '—';
     $('diag-recovery').textContent = !services?.available ? '状态未知' : services.panel.limited ? '自动恢复已停止，需要检查服务' : services.panel.state !== 'active' ? '服务未就绪' : services.panel.restarts ? `已自动恢复 · ${services.panel.restarts} 次` : '正常运行';

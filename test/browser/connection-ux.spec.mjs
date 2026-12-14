@@ -128,3 +128,19 @@ test('refused fullscreen keeps the tools and keyboard focus available', async ({
     expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('an incomplete diagnostic response does not claim a fresh update or interrupt the viewer', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await page.route('**/api/diagnostics', route => route.fulfill({ json: { tunnel: { available: true } } }), { times: 1 });
+    await open(page, app);
+    await expect(page.locator('#refresh-connection')).toBeEnabled();
+    await expect(page.locator('#connection-refresh-state')).toContainText('未更新', { timeout: 1600 });
+    await expect(page.locator('#diag-note')).toContainText('诊断响应不完整');
+    await expect(page.locator('#connection-status')).toContainText('桌面在线');
+    await page.locator('#refresh-connection').click();
+    await expect(page.locator('#connection-refresh-state')).toContainText('更新于');
+    await expect(page.locator('#diag-files')).toContainText('接口正常');
+    expect(app.vncConnections).toBe(1);
+  } finally { await app.close(); }
+});
