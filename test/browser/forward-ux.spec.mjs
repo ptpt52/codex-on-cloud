@@ -248,7 +248,8 @@ test('a port policy timeout reports the failure and a fresh read restores saving
       };
     });
     await open(page);
-    await page.clock.fastForward(8100);
+    // Keep the three-second retry from racing a slow click while the timeout is on screen.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 8100));
     await expect(page.locator('#forward-status')).toContainText('超时', { timeout: 1500 });
     await page.locator('#forward-rule-add').click();
     await expect(page.locator('#forward-create')).toBeDisabled();
