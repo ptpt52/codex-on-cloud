@@ -110,9 +110,15 @@ test('program wheels use fine native mouse reports without the page-key throttle
     await frame.locator('.xterm-screen').dispatchEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
     await expect.poll(() => app.terminalInputs.at(-1)?.text).toBe('\x1b[6~');
     const before = app.terminalInputs.length;
-    await frame.evaluate(() => window.dispatchEvent(new Event('offline')));
+    // Exercise offline admission after the preceding wheel throttle expires.
+    await page.waitForTimeout(200);
+    await frame.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }); window.dispatchEvent(new Event('offline')); });
+    await expect(frame.locator('#history-up')).toBeDisabled();
     await frame.locator('.xterm-screen').dispatchEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true });
-    expect(app.terminalInputs.length).toBe(before); expect(app.inputCalls).toEqual([]);
+    await frame.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online')); });
+    await frame.locator('.xterm-helper-textarea').press('y');
+    await expect.poll(() => app.terminalInputs.slice(before).map(value => value.text)).toEqual(['y']);
+    expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
 
