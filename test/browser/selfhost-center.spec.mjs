@@ -630,3 +630,27 @@ for (const edit of [true, false]) test('an authorization reply with the wrong ex
     expect(writes).toBe(1);
   } finally { await h.close(); }
 });
+
+test('an overview with a duplicate node identity cannot replace the confirmed rows', async ({ page }) => {
+  const h = await adminFixture();
+  try {
+    await h.center.registry.createKey({ name: '甲', slug: 'first' });
+    await h.center.registry.createKey({ name: '乙', slug: 'second' });
+    await loginAdmin(page, h.origin);
+    const rows = page.locator('#key-list .node-row');
+    await expect(rows).toHaveCount(2);
+    await page.route('**/admin/api/overview', async route => {
+      const response = await route.fetch(), json = await response.json();
+      json.keys[1].id = json.keys[0].id;
+      await route.fulfill({ response, json });
+    }, { times: 1 });
+    await page.locator('#refresh').click();
+    await expect(page.locator('#refresh')).toBeEnabled();
+    expect(await rows.count()).toBe(2);
+    await expect(page.locator('#new-key')).toBeDisabled();
+    await expect(page.locator('#connection-state')).toHaveText('数据待刷新');
+    await page.locator('#refresh').click();
+    await expect(page.locator('#new-key')).toBeEnabled();
+    await expect(rows).toHaveCount(2);
+  } finally { await h.close(); }
+});

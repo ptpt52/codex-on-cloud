@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const labels = { offline: '离线', connecting: '接入中', authenticated: '认证中', online: '在线', grace: '断线恢复', revoked: '已撤销', expired: '已过期' };
-let csrf = '', keys = [], revision = 0, timer, loading, controller, epoch = 0, suspended = false, fresh = false, writing = false, target, pendingAction;
+let csrf = '', keys = new Map(), revision = 0, timer, loading, controller, epoch = 0, suspended = false, fresh = false, writing = false, target, pendingAction;
 const rows = new Map();
 const dialogTriggers = new WeakMap(), pendingCopies = new WeakMap();
 const date = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '从未';
@@ -39,7 +39,7 @@ function cancelOverview() {
   $('refresh').disabled = $('retry').disabled = false;
 }
 function endSession() {
-  epoch++; cancelOverview(); clearTimeout(timer); fresh = writing = false; csrf = ''; keys = []; target = pendingAction = null; rows.clear(); $('key-list').replaceChildren();
+  epoch++; cancelOverview(); clearTimeout(timer); fresh = writing = false; csrf = ''; keys.clear(); target = pendingAction = null; rows.clear(); $('key-list').replaceChildren();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   clearSecret(); $('password').value = ''; $('login-form').querySelector('button[type="submit"]').disabled = false; view('login-view'); permissions();
 }
@@ -65,7 +65,11 @@ async function load() {
     try {
       const value = await api('/api/overview', { signal: request.signal });
       if (controller !== request) return;
-      csrf = value.csrf; revision = value.revision; keys = value.keys; fresh = true;
+      const next = new Map(value.keys.map(item => [item.id, item]));
+      if (next.size !== value.keys.length || next.size !== value.status.totalKeys || new Set(value.keys.map(item => item.slug)).size !== next.size) {
+        throw Error('节点列表不一致，请刷新核对');
+      }
+      csrf = value.csrf; revision = value.revision; keys = next; fresh = true;
       $('center-host').textContent = value.host;
       const status = value.status;
       for (const [id, count] of [['online-count', status.onlineNodes], ['connecting-count', status.connectingNodes], ['grace-count', status.graceNodes], ['active-count', status.activeKeys]]) $(id).textContent = count;
@@ -87,24 +91,24 @@ function makeRow(id) {
   const info = element('div', 'node-info'), name = element('h3'), path = element('span', 'mono'), state = element('span', 'status'), expiry = element('span', 'node-expiry');
   info.append(name, path); const meta = element('div', 'node-meta'); meta.append(state, expiry);
   const actions = element('div', 'node-actions'), enter = element('a', 'primary node-enter', '进入节点'), copy = element('button', 'quiet', '复制地址');
-  copy.type = 'button'; copy.addEventListener('click', () => { const item = keys.find(k => k.id === id); if (item) void copyText(new URL(item.path, location.origin).href, $('list-message')); });
+  copy.type = 'button'; copy.addEventListener('click', () => { const item = keys.get(id); if (item) void copyText(new URL(item.path, location.origin).href, $('list-message')); });
   enter.addEventListener('click', event => { if (enter.getAttribute('aria-disabled') === 'true') event.preventDefault(); });
   const more = element('details', 'node-more'), summary = element('summary', 'quiet', '更多'), menu = element('div', 'node-menu');
   for (const [action, text] of [['details', '查看详情'], ['edit', '修改名称 / 有效期'], ['reissue', '重新授权'], ['disconnect', '断开连接'], ['revoke', '撤销授权']]) {
     const button = element('button', action === 'revoke' ? 'danger-text' : 'quiet', text); button.type = 'button'; button.dataset.action = action; if (action !== 'details') button.dataset.manage = '';
-    button.addEventListener('click', () => { const item = keys.find(k => k.id === id); more.open = false; if (item) openAction(action, item, summary); }); menu.append(button);
+    button.addEventListener('click', () => { const item = keys.get(id); more.open = false; if (item) openAction(action, item, summary); }); menu.append(button);
   }
   more.append(summary, menu); more.addEventListener('toggle', () => { if (more.open) for (const other of document.querySelectorAll('.node-more[open]')) if (other !== more) other.open = false; schedule(); }); actions.append(enter, copy, more); row.append(info, meta, actions);
   return { row, name, path, state, expiry, enter, menu, more };
 }
 function render() {
   const query = $('search').value.trim().toLocaleLowerCase(), filter = $('filter').value;
-  const filtered = keys.filter(item => {
+  const filtered = [...keys.values()].filter(item => {
     const history = ['revoked', 'expired'].includes(item.status);
     return (!query || (item.name + ' ' + item.path).toLocaleLowerCase().includes(query)) && (filter === 'all' || filter === 'current' && !history || filter === 'history' && history || filter === 'connecting' && ['connecting', 'authenticated'].includes(item.status) || filter === item.status);
   }).sort((a, b) => (['online', 'connecting', 'authenticated', 'grace', 'offline', 'expired', 'revoked'].indexOf(a.status) - ['online', 'connecting', 'authenticated', 'grace', 'offline', 'expired', 'revoked'].indexOf(b.status)) || a.name.localeCompare(b.name, 'zh-CN'));
   const visible = new Set(filtered.map(item => item.id));
-  for (const [id, parts] of rows) if (!keys.some(item => item.id === id)) { parts.row.remove(); rows.delete(id); }
+  for (const [id, parts] of rows) if (!keys.has(id)) { parts.row.remove(); rows.delete(id); }
   let previous = null;
   for (const item of filtered) {
     let p = rows.get(item.id); if (!p) { p = makeRow(item.id); rows.set(item.id, p); }
@@ -125,7 +129,7 @@ function render() {
     // Keyboard filtering can hide the open menu without an outside click.
     parts.more.open = false; parts.row.hidden = true;
   }
-  $('empty').hidden = keys.length !== 0; $('no-results').hidden = keys.length === 0 || filtered.length !== 0; $('result-count').textContent = '显示 ' + filtered.length + ' / ' + keys.length + ' 个'; permissions();
+  $('empty').hidden = keys.size !== 0; $('no-results').hidden = keys.size === 0 || filtered.length !== 0; $('result-count').textContent = '显示 ' + filtered.length + ' / ' + keys.size + ' 个'; permissions();
 }
 function resetDialog(dialog) {
   dialog.querySelectorAll('[role="alert"]').forEach(node => { node.textContent = ''; });
