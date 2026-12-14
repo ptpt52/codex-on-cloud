@@ -469,3 +469,30 @@ test('closing access settings retires a pending save before reopening and readin
     expect(await page.evaluate(() => window.saveCount)).toBe(1);
   } finally { await app.close(); }
 });
+
+test('cancelling an unlock frees the reopened dialog even if the transport settles late', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await configure(app); await login(page, app);
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.pendingClaims = [];
+      window.fetch = (url, options) => String(url).endsWith('/api/desktop/claim')
+        ? new Promise((_, reject) => window.pendingClaims.push(() => reject(new TypeError('offline'))))
+        : original(url, options);
+    });
+    const password = page.locator('#unlock-password'), submit = page.locator('#unlock-submit');
+    await password.fill(pin); await submit.click();
+    await page.waitForFunction(() => window.pendingClaims.length === 1);
+    await page.locator('#unlock-cancel').click(); await page.locator('#takeover-button').click();
+    await expect(password).toHaveValue('');
+    await expect(submit).toBeEnabled({ timeout: 1500 });
+    await password.fill(pin); await submit.click();
+    await page.waitForFunction(() => window.pendingClaims.length === 2);
+    await page.evaluate(() => window.pendingClaims[0]());
+    await expect(submit).toBeDisabled(); await expect(page.locator('#unlock-error')).toBeEmpty();
+    await page.evaluate(() => window.pendingClaims[1]());
+    await expect(submit).toBeEnabled(); await expect(page.locator('#unlock-error')).not.toBeEmpty();
+    expect(app.vncConnections).toBe(0); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});

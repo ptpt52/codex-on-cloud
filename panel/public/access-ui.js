@@ -4,7 +4,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   const $ = id => document.getElementById(id), dialog = $('access-dialog'), unlockDialog = $('unlock-dialog'), confirmation = $('access-confirm');
   const lockButton = $('screen-lock-button');
   const retry = $('access-retry');
-  let controller, unlockController, lockController, busy = false, loading = false, unlocking = false, current, confirmResolve, sharedCredential, savingSection = '';
+  let controller, unlockController, lockController, busy = false, loading = false, current, confirmResolve, sharedCredential, savingSection = '';
   const clearSharing = () => { $('temporary-share').value = ''; $('temporary-share').hidden = true; sharedCredential = null; $('temporary-copy').disabled = true; };
   const clearPasswords = () => { $('screen-lock-password').value = $('temporary-password').value = ''; clearSharing(); };
   function closeConfirmation() { if (confirmation.open) confirmation.close(); if (confirmResolve) { const resolve = confirmResolve; confirmResolve = null; resolve(false); } }
@@ -41,7 +41,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
       }
     }
     $('temporary-copy').disabled = busy || loading || !sharedCredential || !allowed();
-    $('unlock-submit').disabled = unlocking || !canUnlock();
+    $('unlock-submit').disabled = !!unlockController || !canUnlock();
   }
   function render(value, saved = '') {
     const screen = value?.screen, temporary = value?.temporary;
@@ -84,18 +84,18 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   }
   function resetUnlock() {
     unlockController?.abort(); unlockController = null;
-    $('unlock-password').value = '';
+    $('unlock-password').value = ''; update();
   }
   function unlock() {
     if (!canUnlock() || !needsUnlock() || unlockDialog.open) return;
     resetUnlock(); $('unlock-error').textContent = ''; unlockDialog.showModal(); $('unlock-password').focus({ preventScroll: true });
   }
   $('unlock-form').addEventListener('submit', async event => {
-    event.preventDefault(); if (unlocking || !canUnlock()) return;
+    event.preventDefault(); if (unlockController || !canUnlock() || !unlockDialog.open) return;
     const value = $('unlock-password').value; if (!value) return;
-    $('unlock-password').value = ''; unlocking = true; update();
-    const request = new AbortController(); unlockController = request;
-    try { await claim(value, AbortSignal.any([request.signal, AbortSignal.timeout(15000)])); if (unlockDialog.open) unlockDialog.close(); }
+    $('unlock-password').value = '';
+    const request = new AbortController(); unlockController = request; update();
+    try { await claim(value, AbortSignal.any([request.signal, AbortSignal.timeout(15000)])); if (unlockController === request && unlockDialog.open) unlockDialog.close(); }
     catch (error) {
       if (!request.signal.aborted && unlockDialog.open) {
         $('unlock-error').textContent = error.message || '未能确认解锁结果，请重新输入密码';
@@ -105,7 +105,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
         }
       }
     }
-    finally { if (unlockController === request) unlockController = null; unlocking = false; update(); }
+    finally { if (unlockController === request) { unlockController = null; update(); } }
   });
   for (const id of ['unlock-cancel', 'unlock-close']) $(id).addEventListener('click', () => unlockDialog.close());
   unlockDialog.addEventListener('close', () => { if (!unlockDialog.open) resetUnlock(); });
@@ -180,5 +180,5 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
   const close = () => { retireLock(); if (dialog.open) dialog.close(); if (unlockDialog.open) unlockDialog.close(); closeConfirmation(); clearPasswords(); };
   for (const modal of [dialog, unlockDialog, confirmation]) modal.addEventListener('toggle', activity);
   window.addEventListener('pagehide', close);
-  return { update, unlock, close, get blocking() { return dialog.open || unlockDialog.open || confirmation.open || busy || !!lockController || unlocking; } };
+  return { update, unlock, close, get blocking() { return dialog.open || unlockDialog.open || confirmation.open || busy || !!lockController || !!unlockController; } };
 }

@@ -1349,6 +1349,7 @@ async function claim(lockPassword, signal = AbortSignal.timeout(8000)) {
   const restore = !owned;
   const result = await api('/api/desktop/claim', { method: 'POST', body: { viewer, ...(lockPassword ? { lockPassword } : {}) }, signal });
   if (!loggedIn || generation !== uiGeneration || pageLeaving) return;
+  signal.throwIfAborted();
   if (result.access) permissions = { ...permissions, ...result.access };
   // A successful claim invalidates every state snapshot fetched before it.
   stopPolling();
