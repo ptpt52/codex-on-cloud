@@ -15,6 +15,8 @@ async function fallbackTerminal(page, app, family = 'monospace') {
   }, family);
   await page.goto(app.config.origin); await page.locator('#password').fill(app.config.password); await page.locator('#login-button').click();
   await expect(page.locator('#connection-status')).toContainText('终端在线');
+  // Generate full-width rows only after the first fitted size reached the PTY.
+  await expect.poll(() => app.terminalSizes.length).toBeGreaterThan(0);
   return page.frames().find(frame => frame.url().includes('/terminal/index.html'));
 }
 
