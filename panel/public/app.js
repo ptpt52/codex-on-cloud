@@ -1034,7 +1034,12 @@ function restrictWorkspace() {
 function updateAccess(value) {
   if (!value) return;
   permissions = { ...permissions, ...value };
-  if (!permissions.full && owned) { rememberDraft(); owned = false; restrictWorkspace(); }
+  if (!permissions.full && owned) {
+    // A delayed pre-lock snapshot must not reopen a retired viewer.
+    stopPolling();
+    rememberDraft(); owned = false; restrictWorkspace();
+    void poll();
+  }
   renderConnection();
 }
 function finishDirectControl(error, value) {

@@ -216,3 +216,34 @@ test('an unconfirmed unlock keeps the dialog open until an explicit retry', asyn
     expect(claims).toBe(2); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a state snapshot collected before locking cannot reopen the desktop', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let claims = 0;
+  try {
+    await configure(app);
+    page.on('request', request => { if (request.url().endsWith('/api/desktop/claim')) claims++; });
+    await login(page, app); await unlock(page);
+    await page.locator('#toggle-controls-button').click();
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (new URL(args[0], location.href).pathname === '/api/state') {
+          window.fetch = original;
+          const snapshot = await response.json();
+          response.json = () => new Promise(resolve => { window.releaseState = () => resolve(snapshot); });
+        }
+        return response;
+      };
+      window.dispatchEvent(new Event('online'));
+    });
+    await page.waitForFunction(() => !!window.releaseState);
+    await page.locator('#screen-lock-button').click();
+    await expect(page.locator('#connection-status')).toContainText('屏幕已锁定');
+    await expect(page.locator('#desktop-frame')).toBeHidden();
+    await page.evaluate(() => { window.releaseState(); });
+    expect(await page.locator('#desktop-frame').isHidden()).toBe(true);
+    await expect(page.locator('#connection-status')).toContainText('屏幕已锁定');
+    expect(claims).toBe(1); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
