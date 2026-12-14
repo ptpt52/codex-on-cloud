@@ -156,10 +156,21 @@ export function createWorkbenchFiles({ $, api, action, toast, state, serviceLink
     render: (files, listing) => { deleteSupported = listing.deleteProtocol === FILE_DELETE_PROTOCOL; renderFiles(files); }, status: text => { $('file-list-status').textContent = text; },
   });
   const loadFiles = signal => fileListReader.read(signal);
-  listen($('files-button'), 'click', () => void action($('files-button'), async () => { startService(); $('files-dialog').showModal(); await loadFiles(); }));
+  let directoryOpen = false;
+  function retireDirectory() {
+    if (!directoryOpen || $('files-dialog').open) return;
+    directoryOpen = false; dialogGeneration++;
+    if (!fileDeletion?.sent) finishDeleteConfirmation(false);
+    clearFilter(); clearPathCopy(); fileListReader.cancel();
+    $('upload-zone').classList.remove('drag-over');
+  }
+  listen($('files-button'), 'click', () => void action($('files-button'), async () => {
+    retireDirectory(); // The previous close event can still be queued.
+    startService(); $('files-dialog').showModal(); directoryOpen = true;
+    await loadFiles();
+  }));
   listen($('close-files'), 'click', () => $('files-dialog').close());
-  listen($('files-dialog'), 'close', clearFilter);
-  listen($('files-dialog'), 'close', () => { if (!fileDeletion?.sent) finishDeleteConfirmation(false); dialogGeneration++; clearPathCopy(); fileListReader.cancel(); $('upload-zone').classList.remove('drag-over'); });
+  listen($('files-dialog'), 'close', retireDirectory);
   listen($('upload-zone'), 'click', () => { if (!$('upload-zone').disabled) $('upload-input').click(); });
   const refresh = $('refresh-files');
   listen(refresh, 'click', async () => {

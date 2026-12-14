@@ -269,3 +269,27 @@ test('a malformed file entry cannot replace the catalog or start an upload', asy
     await expect(page.locator('.file-row')).toHaveCount(2);
   } finally { await app.close(); }
 });
+
+test('rapid reopening of the directory preserves the new listing and clears only the prior filter', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' }); let release;
+  const held = new Promise(resolve => { release = resolve; });
+  try {
+    app.files.set('prior.txt', Buffer.from('old'));
+    await login(page, app); await page.locator('#files-button').click();
+    await expect(page.locator('#file-list')).toContainText('prior.txt');
+    await page.locator('#file-filter-query').fill('prior');
+    app.files.set('current.txt', Buffer.from('new'));
+    await page.route('**/api/files?*', async route => { await held; await route.continue().catch(() => {}); });
+    await page.evaluate(async () => {
+      const closed = new Promise(resolve => document.getElementById('files-dialog').addEventListener('close', resolve, { once: true }));
+      document.getElementById('close-files').click();
+      document.getElementById('files-button').click();
+      await closed;
+    });
+    await expect(page.locator('#files-dialog')).toBeVisible();
+    await expect(page.locator('#file-filter-query')).toHaveValue('');
+    release();
+    await expect(page.locator('#file-list')).toContainText('current.txt', { timeout: 2200 });
+    expect(app.terminalInputs).toEqual([]);
+  } finally { release(); await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
+});
