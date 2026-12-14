@@ -191,3 +191,19 @@ test('editing saved hints retires the success message without changing the store
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('saving new hints without probing retires the result for the previous addresses', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', webrtc: true, fastConnect: true });
+  try {
+    await page.route('**/api/*/rtc', route => route.fulfill({ status: 403, json: {} }));
+    await login(page, app); await settings(page);
+    const status = page.locator('#direct-probe-status');
+    await save(page, '192.168.1.20', '');
+    await expect(status).toContainText('本次探测未成功', { timeout: 15000 });
+    await expect(page.locator('#save-direct-hints-only')).toBeEnabled();
+    await save(page, '192.168.1.21', '', false);
+    await expect(page.locator('#direct-hints-status')).toContainText('已保存');
+    expect(await status.textContent()).toBe('');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

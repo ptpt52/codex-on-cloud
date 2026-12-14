@@ -1916,6 +1916,7 @@ $('direct-hints-form').addEventListener('submit', event => {
     $('import-direct-hints').hidden = true;
     sendDisplayPreferences();
     renderConnection();
+    if (!hintProbe) $('direct-probe-status').textContent = '';
     if (event.submitter?.id !== 'save-direct-hints-only') startHintProbe();
   } catch (error) {
     $('direct-hints-status').textContent = error.message;
