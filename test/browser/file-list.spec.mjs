@@ -242,3 +242,30 @@ test('file name filters stay local, survive refresh and clear before Escape clos
     await query.press('Escape'); await expect(page.locator('#files-dialog')).toBeHidden(); expect(reads).toBe(2);
   } finally { await app.close(); }
 });
+
+test('a malformed file entry cannot replace the catalog or start an upload', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal' });
+  try {
+    app.files.set('original.txt', Buffer.from('kept'));
+    await login(page, app);
+    await page.locator('#files-button').click();
+    await expect(page.locator('.file-row')).toContainText('original.txt');
+    let invalid = null;
+    await page.route(/\/api\/files(?:\?.*)?$/, route => route.fulfill({
+      json: { uploadProtocol: 1, files: [{ name: 'partial.txt', size: 1 }, invalid] },
+    }));
+    await page.locator('#refresh-files').click();
+    await expect(page.locator('#file-list-status')).toContainText('文件列表响应无效');
+    await expect(page.locator('.file-row')).toHaveCount(1);
+    await expect(page.locator('.file-row')).toContainText('original.txt');
+    invalid = { name: 'wrong.txt', size: -1 };
+    await page.locator('#upload-input').setInputFiles({ name: 'new.txt', mimeType: 'text/plain', buffer: Buffer.from('new') });
+    await expect(page.locator('#upload-status')).toContainText('文件列表响应无效');
+    expect(app.received.filter(req => req.method === 'PUT')).toHaveLength(0);
+    expect(app.files.has('new.txt')).toBe(false);
+    await page.unroute(/\/api\/files(?:\?.*)?$/);
+    app.files.set('second.txt', Buffer.from('ok'));
+    await page.locator('#refresh-files').click();
+    await expect(page.locator('.file-row')).toHaveCount(2);
+  } finally { await app.close(); }
+});

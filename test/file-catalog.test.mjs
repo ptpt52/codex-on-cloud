@@ -122,3 +122,16 @@ test('1000 long filenames stay on real service DTLS, keep legacy HTTP and fresh 
   assert.equal((await app.request('/api/files?page=' + first.next)).status, 401);
   assert.deepEqual(app.inputCalls, []);
 });
+
+test('invalid metadata on a later page rejects the entire snapshot without confirming it', async () => {
+  const snapshot = 'a'.repeat(32), file = { name: 'kept', size: 0 };
+  const first = { filePageProtocol: 1, snapshot, offset: 0, total: 2, next: snapshot + '.1', files: [file] };
+  for (const invalid of [null, { ...file, name: 42 }, { ...file, size: -1 }, { ...file, size: 1.5 }, { ...file, version: 'invalid' }]) {
+    const events = [];
+    await assert.rejects(readFilePages(async page => page === '1' ? first : { ...first, offset: 1, next: null, files: [invalid] },
+      undefined, (_, detail) => events.push(detail)), /文件列表响应无效/);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].outcome, 'rejected');
+    assert.equal(events[0].reason, 'protocol');
+  }
+});

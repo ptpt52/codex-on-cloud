@@ -31,7 +31,7 @@ for (const kind of ['page', 'total']) test(`${kind} metadata deadline stops a hu
     });
     if (kind === 'total') for (let offset = 0; offset < 2; offset++) {
       await page.clock.runFor(7000);
-      await page.evaluate(offset => window.replyPage({ filePageProtocol: 1, snapshot: 'a'.repeat(32), offset, total: 4, next: 'a'.repeat(32) + '.' + (offset + 1), files: [{ name: 'PRIVATE_FILENAME' }] }), offset);
+      await page.evaluate(offset => window.replyPage({ filePageProtocol: 1, snapshot: 'a'.repeat(32), offset, total: 4, next: 'a'.repeat(32) + '.' + (offset + 1), files: [{ name: 'PRIVATE_FILENAME', size: 1 }] }), offset);
       await expect.poll(() => page.evaluate(() => window.pageCalls)).toBe(offset + 2);
     }
     await page.clock.runFor(kind === 'page' ? 8001 : 6001);
