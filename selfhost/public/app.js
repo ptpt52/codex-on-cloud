@@ -52,6 +52,11 @@ function permissions() {
 async function load() {
   if (suspended) return;
   if (loading) return loading;
+  if (!$('state-view').hidden && !$('retry').hidden) {
+    $('state-title').textContent = '正在加载管理中心';
+    $('state-message').textContent = '正在检查登录和节点状态…';
+    $('retry').hidden = true;
+  }
   const request = controller = new AbortController(); $('refresh').disabled = true; $('retry').disabled = true;
   loading = (async () => {
     try {
@@ -245,15 +250,25 @@ $('login-form').addEventListener('submit', async event => {
 });
 $('logout').addEventListener('click', async () => {
   if (suspended || writing) return; writing = true; clearTimeout(timer); $('logout').disabled = true; permissions();
-  const current = ++epoch; cancelOverview();
+  const current = ++epoch, logoutCsrf = csrf; cancelOverview();
   try { await api('/api/logout', { method: 'POST', body: {} }); if (current === epoch) endSession(); }
   catch (error) {
     if (current !== epoch) return;
     // Read back session state when the response is lost; never replay logout.
-    let loggedOut = error.status === 401;
-    if (!loggedOut) { try { await api('/api/me'); } catch (check) { loggedOut = check.status === 401; } }
+    let loggedOut = error.status === 401, sameSession = false;
+    if (!loggedOut) {
+      try { sameSession = (await api('/api/me')).csrf === logoutCsrf; }
+      catch (check) { loggedOut = check.status === 401; }
+    }
     if (current !== epoch) return;
-    if (loggedOut) endSession(); else message('退出未完成：' + error.message + '。登录仍保留，可再次点击退出。', true);
+    if (loggedOut) endSession();
+    else if (sameSession) message('退出未完成：' + error.message + '。登录仍保留，可再次点击退出。', true);
+    else {
+      endSession(); view('state-view');
+      $('state-title').textContent = '退出结果未确认';
+      $('state-message').textContent = '请重试以核对登录状态。系统不会自动重复退出。';
+      $('retry').hidden = false;
+    }
   } finally { if (current === epoch) { writing = false; $('logout').disabled = false; $('refresh').disabled = false; $('retry').disabled = false; permissions(); schedule(); } }
 });
 for (const id of ['refresh', 'retry']) $(id).addEventListener('click', () => void load());

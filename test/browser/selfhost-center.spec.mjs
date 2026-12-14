@@ -481,3 +481,30 @@ test('the public homepage refreshes on cached return without waiting for a retir
     await expect(page.locator('#refresh-nodes')).toBeEnabled();
   } finally { await h.close(); }
 });
+
+for (const accepted of [true, false]) test(`an unconfirmed logout hides management until a read verifies the session (accepted=${accepted})`, async ({ page }) => {
+  const h = await adminFixture();
+  let writes = 0, responseStatus;
+  try {
+    await loginAdmin(page, h.origin);
+    await page.route('**/admin/api/logout', async route => {
+      writes++;
+      if (accepted) responseStatus = (await route.fetch()).status();
+      await route.fulfill({ status: 503, json: { error: '退出服务暂不可用' } });
+    });
+    await page.route('**/admin/api/me', route => route.fulfill({ status: 503, json: { error: '状态服务暂不可用' } }));
+    await page.locator('#logout').click();
+    await expect(page.locator('#state-title')).toHaveText('退出结果未确认', { timeout: 3000 });
+    await expect(page.locator('#center-view')).toBeHidden();
+    await expect(page.locator('#login-view')).toBeHidden();
+    if (accepted) expect(responseStatus).toBe(200);
+    await holdAdminResponse(page, '/admin/api/overview', 'GET');
+    await page.locator('#retry').click();
+    await page.waitForFunction(() => window.adminResponseHeld);
+    await expect(page.locator('#state-message')).toContainText('正在检查登录');
+    await releaseAdminResponse(page);
+    await expect(page.locator(accepted ? '#login-view' : '#center-view')).toBeVisible();
+    if (!accepted) await expect(page.locator('#new-key')).toBeEnabled();
+    expect(writes).toBe(1);
+  } finally { await h.close(); }
+});
