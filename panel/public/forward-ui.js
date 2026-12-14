@@ -1,10 +1,29 @@
 import { FORWARD_CLIENTS, forwardOS, detectForwardClient } from './forward-platform.js';
 import { nodeLink } from './node-scope.js';
+import { entryPath } from './entry-path.js';
 import { rtcRouteKind, rtcRouteLabel } from './rtc-stats.js';
 import { createForwardAgentsUI } from './forward-agents-ui.js';
 
 const validPorts = (ports, minimum = 1) => Array.isArray(ports) && ports.length <= 16 &&
   ports.every(port => Number.isInteger(port) && port >= minimum && port <= 65535);
+
+// Both ordinary links and WebRTC use this catalog. A versioned release
+// contains one build for all platforms. Legacy lists can be partial.
+function validDownloads(files) {
+  const count = Object.keys(FORWARD_CLIENTS).length;
+  if (!Array.isArray(files) || files.length > count) return false;
+  const architectures = new Set(), generations = new Set(), builds = new Set();
+  for (const file of files) {
+    if (typeof file?.arch !== 'string' || !Object.hasOwn(FORWARD_CLIENTS, file.arch) || architectures.has(file.arch) ||
+        file.name !== FORWARD_CLIENTS[file.arch].name || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 32 * 1024 * 1024 ||
+        typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+        typeof file.build !== 'string' || !/^[a-zA-Z0-9.+-]{1,64}$/.test(file.build)) return false;
+    const path = typeof file.href === 'string' && file.href.match(/^([^?]+)(?:\?generation=([a-f0-9]{32}))?$/);
+    if (!path || path[1] !== entryPath('/api/forward/download/' + file.arch)) return false;
+    architectures.add(file.arch); generations.add(path[2]); builds.add(file.build);
+  }
+  return generations.size <= 1 && (generations.has(undefined) || !files.length || (files.length === count && builds.size === 1));
+}
 
 export function createForwardUI({ api, allowed, hints = () => ({}), capabilities = () => ({ manageDevices: true }),
   prepareDownloads = () => false, downloadClient = () => null, downloadRoute = () => null, saveDownload }) {
@@ -21,7 +40,6 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
     if (downloadController || !allowed()) return;
     const request = downloadController = new AbortController(), live = () => downloadController === request && !request.signal.aborted && allowed();
     try {
-      if (!Object.hasOwn(FORWARD_CLIENTS, file.arch) || file.name !== FORWARD_CLIENTS[file.arch].name || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 32 * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(file.sha256)) throw Error('助手下载信息无效，请刷新列表');
       downloadMessage = '正在准备助手下载…'; downloadStatus();
       const deadline = performance.now() + 1500;
       let client = downloadClient();
@@ -119,8 +137,12 @@ export function createForwardUI({ api, allowed, hints = () => ({}), capabilities
         agentsUI.policy(null);
         throw Error('节点端口策略无效，请刷新后再保存规则');
       }
-      downloads = (data.downloads || []).filter(file => Object.hasOwn(FORWARD_CLIENTS, file.arch)).slice(0, 4); renderDownloads();
-      agentsUI.policy({ ports, allPorts, reservedPorts }); $('forward-status').textContent = '';
+      agentsUI.policy({ ports, allPorts, reservedPorts });
+      if (!validDownloads(data.downloads)) {
+        downloads = []; renderDownloads();
+        throw Error('助手下载列表无效，请刷新重试。');
+      }
+      downloads = data.downloads; renderDownloads(); $('forward-status').textContent = '';
     } catch (error) {
       if (epoch === generation && dialog.open && allowed()) {
         $('forward-status').textContent = request.signal.aborted ? '读取助手下载列表和端口策略超时，请刷新重试。' : error.message;

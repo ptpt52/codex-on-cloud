@@ -163,3 +163,31 @@ test('reopening helpers waits for a current policy and download catalog before o
     await expect(page.locator('#forward-status')).toHaveText('');
   } finally { await h.close(); }
 });
+
+test('an inconsistent helper catalog never offers an HTTPS link for a different package', async ({ page }) => {
+  const h = await published({ webrtc: false });
+  try {
+    let fault = 'path';
+    await page.route('**/api/forward', async route => {
+      const response = await route.fetch(), json = await response.json();
+      const [first, second] = json.downloads;
+      if (fault === 'path') first.href = second.href;
+      if (fault === 'duplicate') json.downloads[1] = first;
+      if (fault === 'release') first.href = first.href.replace('d'.repeat(32), 'a'.repeat(32));
+      await route.fulfill({ response, json });
+    });
+    await page.goto(h.app.config.origin); await page.locator('#password').fill(h.app.config.password);
+    await page.locator('#login-button').click(); await page.locator('#forward-button').click();
+    for (const issue of ['path', 'duplicate', 'release', '']) {
+      fault = issue;
+      if (issue !== 'path') {
+        await page.locator('#forward-close').click();
+        await page.locator('#forward-button').click();
+      }
+      if (issue) {
+        await expect(page.locator('#forward-status')).toContainText('下载列表无效', { timeout: 2000 });
+        await expect(page.locator('.forward-download a')).toHaveCount(0);
+      } else await expect(page.locator('.forward-download a')).toHaveCount(4);
+    }
+  } finally { await h.close(); }
+});
