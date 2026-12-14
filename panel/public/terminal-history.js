@@ -114,7 +114,7 @@ export function createTerminalHistory(term, host, { allowed, composing, navigate
     const owner = element.ownerDocument.defaultView;
     owner.focus(); owner.HTMLElement.prototype.focus.call(element, { preventScroll: true });
   }
-  function clearCopy() { copyGeneration++; if (manual.open) manual.close(); manual.hidden = true; copyText.value = ''; copyState.textContent = ''; copyResult.textContent = '关闭窗口会清空这里的文字。'; }
+  function clearCopy() { copyGeneration++; copying = false; if (manual.open) manual.close(); manual.hidden = true; copyText.value = ''; copyState.textContent = ''; copyResult.textContent = '关闭窗口会清空这里的文字。'; }
   function selectCopy() { focusControl(copyText); copyText.select(); }
   function dismissCopy() { clearCopy(); updateTools(); }
   async function copyFromWindow() {
@@ -136,7 +136,7 @@ export function createTerminalHistory(term, host, { allowed, composing, navigate
       if (current()) { copyResult.textContent = '已复制到本机剪贴板。'; copyState.textContent = '已复制到本机剪贴板'; }
     } catch {
       if (current()) { selectCopy(); copyResult.textContent = '复制未成功，文字已全选，请按 Ctrl/Cmd+C 或长按复制。'; }
-    } finally { copying = false; updateTools(); }
+    } finally { if (generation === copyGeneration) { copying = false; updateTools(); } }
   }
   function selectedText() {
     if (renderController) return '';
@@ -341,7 +341,7 @@ export function createTerminalHistory(term, host, { allowed, composing, navigate
         manual.hidden = false; copyText.value = text; copyState.textContent = '请手动复制窗口内已选中的文字';
         manual.showModal(); selectCopy();
       }
-    } finally { copying = false; updateTools(); }
+    } finally { if (generation === copyGeneration) { copying = false; updateTools(); } }
   }
   function rowHeight() { return Math.max(1, parseFloat(getComputedStyle(archive).lineHeight) || host.clientHeight / term.rows); }
   function buttonLines() { return Math.max(1, Math.min(3, Math.floor((archiveOpen ? archive.clientHeight : host.clientHeight) / rowHeight() / 2))); }

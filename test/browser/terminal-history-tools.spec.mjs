@@ -422,3 +422,25 @@ test('a delayed clipboard denial cannot reopen the copy dialog or focus a hidden
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('reopened history tools do not wait for a previous clipboard permission request', async ({ page }) => {
+  const app = await fixture({ terminalHistory: 'history snapshot\n' });
+  try {
+    const frame = await snapshot(page, app);
+    await frame.evaluate(() => {
+      window.copies = [];
+      navigator.clipboard.writeText = () => new Promise((resolve, reject) => window.copies.push({ resolve, reject }));
+    });
+    const toggle = frame.locator('#history-tools-toggle'), copy = page.locator('#history-copy-all');
+    await toggle.click(); await copy.click(); await expect(copy).toBeDisabled();
+    await page.locator('#history-tools-close').click(); await toggle.click();
+    await expect(copy).toBeEnabled({ timeout: 1500 }); await copy.click();
+    await frame.evaluate(() => window.copies[0].reject(Error('denied')));
+    await expect(copy).toBeDisabled();
+    await expect(page.locator('#history-copy-manual')).toBeHidden();
+    await frame.evaluate(() => window.copies[1].resolve());
+    await expect(copy).toBeEnabled();
+    await expect(page.locator('#history-find-state')).toContainText('已复制当前快照');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
