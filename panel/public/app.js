@@ -1766,10 +1766,12 @@ fileWorkbench = createWorkbenchFiles({ $, api, action, toast, serviceLink,
 window.addEventListener('online', () => void poll());
 window.addEventListener('offline', () => {
   if (!loggedIn) return;
-  stopPolling();
+  // Discard the pre-loss snapshot once. Duplicate offline hints must not
+  // keep postponing the retry or cancel its authenticated state request.
+  if (panelState !== 'offline') stopPolling();
   panelState = 'offline';
   renderConnection();
-  pollTimer = setTimeout(poll, 4000);
+  if (!pollController && pollTimer === undefined) pollTimer = setTimeout(poll, 4000);
 });
 function openConnectionStatus() {
   $('direct-hints-form').querySelector('[aria-invalid]')?.removeAttribute('aria-invalid');

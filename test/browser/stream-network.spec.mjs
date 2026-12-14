@@ -334,3 +334,37 @@ test('a stale offline hint needs a fresh state check after loss and never replay
     expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('repeated offline events cannot postpone or abort the recovery poll', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', seamless: false, webrtc: false });
+  const gate = Promise.withResolvers();
+  try {
+    await login(page, app);
+    await page.clock.install();
+    let polls = 0;
+    await page.route('**/api/state', async route => {
+      polls++;
+      await gate.promise;
+      await route.continue();
+    });
+    const offline = () => page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+      window.dispatchEvent(new Event('offline'));
+    });
+    await offline();
+    const send = page.locator('#paste-button');
+    await expect(send).toBeDisabled();
+    await page.clock.fastForward(2500);
+    await offline();
+    await page.clock.fastForward(1700);
+    await expect.poll(() => polls, { timeout: 1500 }).toBe(1);
+    await offline();
+    await expect(send).toBeDisabled();
+    gate.resolve();
+    await expect(page.locator('#connection-status')).toHaveText('终端在线', { timeout: 2500 });
+    await expect(send).toBeEnabled();
+    expect(polls).toBe(1);
+    expect(app.terminalConnections).toBe(1);
+    expect(app.terminalInputs).toEqual([]);
+  } finally { gate.resolve(); await app.close(); }
+});
