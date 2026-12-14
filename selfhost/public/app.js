@@ -207,9 +207,12 @@ async function copyText(text, output) {
   finally { if (active()) pendingCopies.delete(output); }
 }
 for (const dialog of document.querySelectorAll('dialog')) {
-  dialog.addEventListener('cancel', event => { if (writing) event.preventDefault(); });
+  // The key is already committed when shown. Waiting for the overview must
+  // not prevent the user from dismissing this or another read-only dialog.
+  const saving = () => writing && dialog.querySelector('form');
+  dialog.addEventListener('cancel', event => { if (saving()) event.preventDefault(); });
   dialog.addEventListener('close', () => { if (dialog.id === 'secret-dialog' && !dialog.open) clearSecret(); restoreDialogFocus(dialog); schedule(); });
-  dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => { if (!writing) dialog.close(); }));
+  dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => { if (!saving()) dialog.close(); }));
   dialog.querySelector('.reconcile')?.addEventListener('click', () => { dialog.close(); void load(); });
 }
 // Keep validation feedback inside the modal instead of browser popups that

@@ -527,3 +527,23 @@ test('filtering out an open node menu resumes overview polling without a pointer
     await expect(page.locator('.node-more[open]')).toHaveCount(0);
   } finally { await h.close(); }
 });
+
+test('Escape clears a confirmed one-time key while the overview is still pending', async ({ page }) => {
+  const h = await adminFixture();
+  try {
+    await loginAdmin(page, h.origin);
+    await page.locator('#new-key').click();
+    await page.locator('#key-name').fill('确认后的授权'); await page.locator('#key-slug').fill('confirmed-secret');
+    await holdAdminResponse(page, '/admin/api/overview', 'GET');
+    await page.locator('#create-key').click();
+    await page.waitForFunction(() => window.adminResponseHeld);
+    await expect(page.locator('#secret-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#secret-dialog')).toBeHidden({ timeout: 1500 });
+    await expect.poll(() => page.locator('#secret-value').evaluate(el => el.textContent.length)).toBe(0);
+    await expect(page.locator('#new-key')).toBeDisabled();
+    await releaseAdminResponse(page);
+    await expect(page.locator('#new-key')).toBeEnabled();
+    await expect(page.locator('#key-list')).toContainText('/node/confirmed-secret/');
+  } finally { await h.close(); }
+});
