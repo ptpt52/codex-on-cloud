@@ -50,9 +50,12 @@ export function createConnectionTraceUI({ $, connectionTrace, views, service, st
     clearTraceExports();
     renderConnectionTrace();
   }
-  function clearTraceExports() {
+  function clearCopy() {
     traceExportGeneration++;
     if ($('connection-trace-copy')) { $('connection-trace-copy').value = ''; $('connection-trace-copy').hidden = true; }
+  }
+  function clearTraceExports() {
+    clearCopy();
     clearTimeout(traceDownloadTimer); if (traceDownloadURL) URL.revokeObjectURL(traceDownloadURL); traceDownloadURL = undefined;
   }
   function sync() {
@@ -62,12 +65,14 @@ export function createConnectionTraceUI({ $, connectionTrace, views, service, st
     renderConnectionTrace();
   }
   $('connection-dialog').addEventListener('toggle', sync);
+  $('connection-dialog').addEventListener('close', clearCopy);
   $('connection-trace').addEventListener('toggle', renderConnectionTrace);
   $('clear-connection-trace')?.addEventListener('click', clearConnectionTrace);
   $('copy-connection-trace')?.addEventListener('click', async () => {
     if (!state().loggedIn || !connectionTrace.enabled) return;
+    clearCopy();
     const text = connectionTrace.text(connectionLogCurrent()), generation = state().generation, capture = traceExportGeneration;
-    try { await navigator.clipboard.writeText(text); if (generation === state().generation && capture === traceExportGeneration && state().loggedIn && connectionTrace.enabled) toast('网络日志已复制，可直接粘贴分析'); }
+    try { await navigator.clipboard.writeText(text); if (generation === state().generation && capture === traceExportGeneration && state().loggedIn && connectionTrace.enabled && $('connection-dialog').open) toast('网络日志已复制，可直接粘贴分析'); }
     catch {
       if (generation !== state().generation || capture !== traceExportGeneration || !state().loggedIn || !connectionTrace.enabled || !$('connection-dialog').open) return;
       const field = $('connection-trace-copy'); field.value = text; field.hidden = false; field.focus(); field.select();

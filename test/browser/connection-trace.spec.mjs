@@ -207,3 +207,26 @@ test('late clipboard rejection cannot restore an export after capture is disable
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('a newer trace copy retires old manual text and late clipboard feedback', async ({ page }) => {
+  const app = await fixture({ rfb: true, seamless: true, fastConnect: true });
+  try {
+    await login(page, app);
+    await page.locator('#connection-button').click(); await page.locator('#connection-trace > summary').click();
+    const button = page.locator('#copy-connection-trace'), field = page.locator('#connection-trace-copy');
+    await button.click(); await expect(field).toBeVisible();
+    await page.evaluate(() => {
+      let count = 0;
+      navigator.clipboard.writeText = async () => {
+        if (++count === 1) await new Promise((_, reject) => { window.denyOldCopy = reject; });
+      };
+    });
+    await button.click(); await button.click();
+    await expect(page.locator('#toast')).toContainText('日志已复制');
+    await page.evaluate(() => window.denyOldCopy(Error('denied')));
+    expect(await field.evaluate(node => node.value.length)).toBe(0);
+    await expect(field).toBeHidden();
+    await expect(page.locator('#toast')).toContainText('日志已复制');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
