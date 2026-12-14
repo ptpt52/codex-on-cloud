@@ -210,3 +210,23 @@ test('quick creation leaves the separate terminal manager name draft intact', as
     await expect(page.locator('#terminal-list')).not.toContainText('稍后再建');
   } finally { await app.close(); }
 });
+
+test('an inline rename cannot redirect the active terminal through an unrelated opened field', async ({ page }) => {
+  const app = await fixture({ mode: 'terminal', maxTerminals: 4 });
+  try {
+    await app.controls.manageTerminals({ action: 'create', name: '后台任务', view: 'terminal' });
+    await login(page, app); await manager(page);
+    const selected = page.locator('#input-terminal'), row = page.locator('[data-terminal=aux1]');
+    await expect(selected).toHaveValue('main');
+    await page.route('**/api/terminals', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), opened: 'aux1' } });
+    });
+    await row.getByRole('button', { name: '重命名' }).click();
+    await row.locator('input').fill('后台日志'); await row.locator('input').press('Enter');
+    await expect(row.locator('strong')).toHaveText('后台日志');
+    expect(await selected.inputValue()).toBe('main');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

@@ -1593,7 +1593,8 @@ async function terminalRequest(body, { waitForView = false } = {}) {
     // restored by matching both the slot and the terminal token.
     const previousCatalog = !$('terminals-dialog').open ? [] : body?.action === 'rename'
       ? terminalCatalog.filter(item => item.id !== body.terminalId) : terminalCatalog;
-    updateTerminalCatalog(result, retainConnection ? undefined : body ? result.opened : undefined);
+    const navigates = body?.action === 'open' || body?.action === 'create';
+    updateTerminalCatalog(result, navigates && !retainConnection ? result.opened : undefined);
     if (body?.action === 'open') desktopFocusFailureKey = '';
     clearTimeout(timeout);
     if (body?.action === 'create' && body.terminalId === undefined && newTerminalName.value === body.name) newTerminalName.value = '';
