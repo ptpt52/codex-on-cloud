@@ -231,10 +231,22 @@ for (const mode of ['terminal', 'desktop']) for (const hint of ['hidden', 'offli
         constructor(...args) { super(...args); this.manual = window.holdCommittedRecheck === true; this.healthSends = 0; this.channels = []; window.committedPeers.push(this); }
         createDataChannel(label, options) {
           const channel = super.createDataChannel(label, options); this.channels.push({ label, channel });
-          if (!this.manual) return channel;
           const send = channel.send.bind(channel), listen = channel.addEventListener.bind(channel), owner = this;
           let holding = false;
           const record = data => { const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength); return JSON.parse(new TextDecoder().decode(bytes.subarray(4))); };
+          if (!this.manual) {
+            // This case exercises a committed switch. Without a latency gap
+            // the real route policy can legitimately retain the first peer.
+            if (label === 'codex-health' || label === 'codex-terminal') {
+              channel.addEventListener = (type, listener, options) => listen(type, type === 'message' ? event => {
+                let echo = label === 'codex-health' && event.data.byteLength === 4;
+                if (label === 'codex-terminal') { try { echo = record(event.data).type === 'health'; } catch {} }
+                if (echo) setTimeout(() => listener.call(channel, event), 350);
+                else listener.call(channel, event);
+              } : listener, options);
+            }
+            return channel;
+          }
           channel.send = data => {
             if (label === 'codex-health') owner.healthSends++;
             if (label === 'codex-terminal') { try { if (record(data).type === 'health') owner.healthSends++; } catch {} }
