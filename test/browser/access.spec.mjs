@@ -198,3 +198,21 @@ test('access settings can recover in place with a read and no repeated write', a
     await expect(page.locator('#temporary-save')).toBeEnabled(); expect(reads).toBe(2); expect(writes).toBe(0);
   } finally { await app.close(); }
 });
+
+test('an unconfirmed unlock keeps the dialog open until an explicit retry', async ({ page }) => {
+  const app = await fixture({ rfb: true }); let claims = 0;
+  try {
+    await configure(app);
+    await page.route('**/api/desktop/claim', route => ++claims === 1 ? route.fulfill({ json: { ok: false } }) : route.continue());
+    await login(page, app);
+    await page.locator('#unlock-password').fill(pin);
+    await page.locator('#unlock-submit').click();
+    await expect(page.locator('#unlock-error')).toContainText('响应不完整');
+    await expect(page.locator('#unlock-dialog')).toBeVisible();
+    await expect(page.locator('#desktop-frame')).toBeHidden();
+    await expect(page.locator('#unlock-password')).toHaveValue('');
+    expect(claims).toBe(1); expect(app.vncConnections).toBe(0);
+    await unlock(page);
+    expect(claims).toBe(2); expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});

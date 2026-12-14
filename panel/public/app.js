@@ -847,6 +847,10 @@ function toast(message, failure = false) {
   $('toast').hidden = false;
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500);
 }
+function validAccess(value) {
+  return ['admin', 'temporary'].includes(value?.role) &&
+    ['full', 'screenLockEnabled', 'requiresUnlock', 'canClaim', 'canManageHelpers', 'canViewHelperKeys'].every(key => typeof value[key] === 'boolean');
+}
 async function api(path, { method = 'GET', body, raw, signal, upload, progress, downloadSize, downloadVersion, transferId } = {}) {
   if (method !== 'GET' && (pageLeaving || cachedResumePending)) throw Object.assign(Error('正在核对返回页面的会话，本次操作未发送'), { outcome: 'rejected' });
   if (path === '/api/terminals' && method === 'POST' && body?.action === 'create' && terminalMode() && views.active.terminalCreateReady && owned && views.active.state === 'connected') {
@@ -926,8 +930,13 @@ async function api(path, { method = 'GET', body, raw, signal, upload, progress, 
   }
   if ((path === '/api/login' || path === '/api/me') && (response.status !== 200 ||
       !['desktop', 'terminal'].includes(data.mode) || typeof data.username !== 'string' || !data.username ||
-      typeof data.csrf !== 'string' || !/^[a-f0-9]{48}$/.test(data.csrf) || !['admin', 'temporary'].includes(data.access?.role) ||
-      ['full', 'screenLockEnabled', 'requiresUnlock', 'canClaim', 'canManageHelpers', 'canViewHelperKeys'].some(key => typeof data.access[key] !== 'boolean'))) throw invalidResponse();
+      typeof data.csrf !== 'string' || !/^[a-f0-9]{48}$/.test(data.csrf) || !validAccess(data.access))) throw invalidResponse();
+  if (path === '/api/desktop/claim') {
+    // A conditional recovery by the existing owner may return only { ok: true }.
+    const unchanged = body?.ifFree === true && data.access === undefined;
+    if (response.status !== 200 || data.ok !== true || !unchanged &&
+        (!validAccess(data.access) || !data.access.full || data.access.requiresUnlock || data.access.role !== 'admin')) throw invalidResponse();
+  }
   if (path === '/api/logout' && (response.status !== 200 || data.ok !== true)) throw Error('退出未确认，请刷新页面核对登录状态。');
   if (path === '/api/state' && !signal?.aborted) panelRoute = 'https';
   return data;
