@@ -154,3 +154,30 @@ test('clearing full draft slots saves the current editor before removing the lea
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('late clipboard results cannot confirm a newer draft or select text after closing backup', async ({ page }) => {
+  const app = await setup(page);
+  try {
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => new Promise((resolve, reject) => {
+        window.finishCopy = success => success ? resolve() : reject(new Error('denied'));
+      });
+    });
+    const editor = page.locator('#mobile-input');
+    await page.locator('#copy-draft').click();
+    await editor.fill('修改后的草稿');
+    await page.evaluate(() => window.finishCopy(true));
+    await expect(page.locator('#copy-draft')).toBeEnabled();
+    await expect(page.locator('#toast')).not.toHaveText('当前草稿已复制。');
+
+    await page.locator('#draft-backup-button').click();
+    await page.locator('#copy-leave-draft').click();
+    await page.locator('#cancel-draft-leave').click();
+    await editor.evaluate(field => { field.focus(); field.setSelectionRange(2, 2); });
+    await page.evaluate(() => window.finishCopy(false));
+    await expect(page.locator('#copy-draft')).toBeEnabled();
+    expect(await editor.evaluate(field => [field.selectionStart, field.selectionEnd])).toEqual([2, 2]);
+    await expect(editor).toHaveValue('修改后的草稿');
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});

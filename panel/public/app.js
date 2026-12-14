@@ -48,7 +48,7 @@ let draftStorage;
 try { draftStorage = sessionStorage; } catch {}
 const terminalState = createTerminalState(draftStorage, nodeIdentity());
 let draftIdentity = null, draftNotice = '', desktopFocusFailureKey = '';
-let draftLeavePending, draftUnloadApproved = false, draftUnloadListening = false, draftCopyBusy = false;
+let draftLeavePending, draftUnloadApproved = false, draftUnloadListening = false, draftCopy = null;
 let inputBusy = false;
 let inputComposing = false;
 let inputController = null, inputFeedback = false, maintenancePending = false;
@@ -201,7 +201,7 @@ function renderDraftSafety() {
   const text = saved + pasteLimitMessage(field.value);
   if ($('draft-save-state').textContent !== text) $('draft-save-state').textContent = text;
   $('draft-save-state').dataset.saved = String(!risk);
-  for (const id of ['copy-draft', 'copy-leave-draft']) $(id).disabled = !field.value || draftCopyBusy || permissions.role === 'temporary';
+  for (const id of ['copy-draft', 'copy-leave-draft']) $(id).disabled = !field.value || !!draftCopy || permissions.role === 'temporary';
   for (const id of ['export-drafts', 'export-leave-drafts']) $(id).disabled = !backup || permissions.role === 'temporary';
   $('draft-backup-button').disabled = !backup || permissions.role === 'temporary';
   if (risk && !draftUnloadListening) { window.addEventListener('beforeunload', beforeDraftUnload); draftUnloadListening = true; }
@@ -209,6 +209,7 @@ function renderDraftSafety() {
 }
 function closeDraftLeave() {
   draftLeavePending = undefined;
+  if (draftCopy?.inDialog || !loggedIn) draftCopy = null;
   if ($('draft-leave-dialog').open) $('draft-leave-dialog').close();
   $('draft-leave-preview').value = ''; $('draft-leave-preview').hidden = true; $('draft-leave-status').textContent = '';
   renderInputControls();
@@ -2191,23 +2192,26 @@ $('confirm-draft-leave').addEventListener('click', () => {
 });
 async function copyCurrentDraft() {
   const text = $('mobile-input').value, generation = uiGeneration;
-  if (!text || draftCopyBusy || permissions.role === 'temporary') return;
+  if (!text || draftCopy || permissions.role === 'temporary') return;
   const inDialog = $('draft-leave-dialog').open;
-  draftCopyBusy = true; renderDraftSafety();
+  const copy = { inDialog, identity: draftIdentity };
+  const current = () => draftCopy === copy && generation === uiGeneration && copy.identity === draftIdentity &&
+    inDialog === $('draft-leave-dialog').open && $('mobile-input').value === text;
+  draftCopy = copy; renderDraftSafety();
   try {
     if (!navigator.clipboard?.writeText) throw Error('clipboard unavailable');
     await navigator.clipboard.writeText(text);
-    if (generation !== uiGeneration) return;
-    if (inDialog && $('draft-leave-dialog').open) $('draft-leave-status').textContent = draftLeavePending ? '当前草稿已复制；确认已备份后再决定是否离开。' : '当前草稿已复制。';
+    if (!current()) return;
+    if (inDialog) $('draft-leave-status').textContent = draftLeavePending ? '当前草稿已复制；确认已备份后再决定是否离开。' : '当前草稿已复制。';
     else toast('当前草稿已复制。');
   } catch {
-    if (generation !== uiGeneration || $('mobile-input').value !== text) return;
-    const field = inDialog && $('draft-leave-dialog').open ? $('draft-leave-preview') : $('mobile-input');
+    if (!current()) return;
+    const field = inDialog ? $('draft-leave-preview') : $('mobile-input');
     if (field !== $('mobile-input')) { field.value = text; field.hidden = false; }
     field.focus({ preventScroll: true }); field.select();
     if (inDialog) $('draft-leave-status').textContent = '浏览器未允许自动复制；请使用系统复制操作保护已选中的文字。';
     else toast('草稿已选中，请使用系统复制操作。');
-  } finally { draftCopyBusy = false; renderDraftSafety(); }
+  } finally { if (draftCopy === copy) { draftCopy = null; renderDraftSafety(); } }
 }
 function exportDrafts() {
   if (permissions.role === 'temporary') return;
