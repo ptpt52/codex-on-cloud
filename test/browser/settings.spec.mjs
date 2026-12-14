@@ -2,13 +2,13 @@ import { openTools, openInput } from './ui.mjs';
 import { test, expect } from '@playwright/test';
 import { fixture } from '../fixture.mjs';
 
-async function open(page, app) {
+async function open(page, app, dimensions = '1600 × 1600') {
   await page.goto(app.config.origin);
   await page.getByLabel('密码', { exact: true }).fill(app.config.password);
   await page.getByRole('button', { name: '连接工作空间' }).click();
   await expect(page.locator('#connection-status')).toContainText('桌面在线');
   await openTools(page); await page.locator('#desktop-settings-button').click();
-  await expect(page.locator('#settings-current')).toContainText('1600 × 1600');
+  await expect(page.locator('#settings-current')).toContainText(dimensions);
 }
 
 test('save persists pending settings; only explicit confirmed apply restarts and restores once', async ({ page }) => {
@@ -316,5 +316,26 @@ for (const action of ['terminal-display', 'apply']) test('missing desktop job ac
     await expect(page.locator('#apply-desktop-settings')).toBeDisabled();
     expect(writes).toBe(1);
     expect(app.managementStats.restarts).toBe(0);
+  } finally { await app.close(); }
+});
+
+test('wrong live dimensions cannot confirm an application just because the old canvas matches', async ({ page }) => {
+  const app = await fixture({ rfb: true, viewport: true, rfbSize: { width: 1600, height: 3200 } });
+  let writes = 0;
+  try {
+    await open(page, app, '1600 × 3200');
+    await page.locator('#desktop-height').fill('1200');
+    await page.locator('#save-desktop-settings').click();
+    await page.route('**/api/desktop/resolution', route => {
+      writes++;
+      const actual = { width: 1600, height: 3200 };
+      return route.fulfill({ json: { actual, fixed: actual, maximum: actual } });
+    });
+    await page.locator('#apply-desktop-settings').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('结果未确认', { timeout: 5500 });
+    await expect(page.locator('#settings-current')).toContainText('1600 × 3200');
+    await expect(page.locator('#settings-pending')).toContainText('待应用：1600 × 1200');
+    expect(writes).toBe(1);
+    expect(app.managementStats).toMatchObject({ restarts: 0, viewportResizes: 0 });
   } finally { await app.close(); }
 });

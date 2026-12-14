@@ -1998,7 +1998,9 @@ async function settingsAction(path, body) {
     }
     if (live) {
       clearTimeout(timeout);
-      controlsState.viewport = { ...controlsState.viewport, ...result };
+      const matches = size => size?.width === expected.width && size?.height === expected.height;
+      if (!matches(result?.actual) || !matches(result.fixed)) throw Error('应用尺寸与目标分辨率不符');
+      controlsState.viewport = { ...controlsState.viewport, actual: result.actual, fixed: result.fixed };
       viewportApplied = '';
       await waitForViewport(result.actual, controller.signal);
     }
