@@ -2,12 +2,12 @@ const $ = id => document.getElementById(id);
 const labels = { offline: '离线', connecting: '接入中', authenticated: '认证中', online: '在线', grace: '断线恢复', revoked: '已撤销', expired: '已过期' };
 let csrf = '', keys = [], revision = 0, timer, loading, controller, epoch = 0, suspended = false, fresh = false, writing = false, target, pendingAction;
 const rows = new Map();
-const dialogTriggers = new WeakMap();
+const dialogTriggers = new WeakMap(), pendingCopies = new WeakMap();
 const date = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '从未';
 const localTime = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const modalOpen = () => !!document.querySelector('dialog[open], .node-row details[open]');
 function view(id) { for (const name of ['state-view', 'login-view', 'center-view']) $(name).hidden = name !== id; }
-function message(text = '', error = false) { $('list-message').textContent = text; $('list-message').className = error ? 'error' : 'muted'; }
+function message(text = '', error = false) { pendingCopies.delete($('list-message')); $('list-message').textContent = text; $('list-message').className = error ? 'error' : 'muted'; }
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const loginResponse = value => typeof value.username === 'string' && value.username.length <= 100 && /^[a-f0-9]{48}$/.test(value.csrf);
 const keyResponse = value => object(value) && /^[a-f0-9]{32}$/.test(value.id) && typeof value.name === 'string' && value.name.length <= 80 && /^[a-z0-9-]{1,48}$/.test(value.slug) && value.path === '/node/' + value.slug + '/' && Object.hasOwn(labels, value.status);
@@ -182,21 +182,25 @@ async function mutate(dialog, errorId, action, success) {
     }
   } finally { if (current === epoch) { writing = false; dialog.querySelectorAll('button').forEach(button => { button.disabled = false; }); permissions(); restoreDialogFocus(dialog); schedule(); } }
 }
-function clearSecret() { $('secret-value').textContent = ''; $('join-command').value = ''; $('secret-context').textContent = ''; $('copy-state').textContent = ''; }
+function clearSecret() { pendingCopies.delete($('copy-state')); $('secret-value').textContent = ''; $('join-command').value = ''; $('secret-context').textContent = ''; $('copy-state').textContent = ''; }
 function secret(value, reissued) {
-  $('secret-context').textContent = value.name + ' · ' + value.path; $('secret-value').textContent = value.key; $('copy-state').textContent = '';
+  clearSecret();
+  $('secret-context').textContent = value.name + ' · ' + value.path; $('secret-value').textContent = value.key;
   $('join-command').value = 'npm run server:join -- --server ' + location.origin + ' --slug ' + value.slug + (reissued ? ' --reauthorize' : '');
   show($('secret-dialog'), dialogTriggers.get($('key-dialog')));
 }
 async function copyText(text, output) {
   if (suspended) return;
-  const current = epoch;
-  try { await navigator.clipboard.writeText(text); if (current === epoch) { output.textContent = '已复制'; output.classList.remove('error'); } }
-  catch { if (current === epoch) output.textContent = '无法自动复制，请手动选择文本复制。'; }
+  const request = {}, current = epoch;
+  pendingCopies.set(output, request);
+  const active = () => current === epoch && pendingCopies.get(output) === request;
+  try { await navigator.clipboard.writeText(text); if (active()) { output.textContent = '已复制'; output.classList.remove('error'); } }
+  catch { if (active()) output.textContent = '无法自动复制，请手动选择文本复制。'; }
+  finally { if (active()) pendingCopies.delete(output); }
 }
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.addEventListener('cancel', event => { if (writing) event.preventDefault(); });
-  dialog.addEventListener('close', () => { if (dialog.id === 'secret-dialog') clearSecret(); restoreDialogFocus(dialog); schedule(); });
+  dialog.addEventListener('close', () => { if (dialog.id === 'secret-dialog' && !dialog.open) clearSecret(); restoreDialogFocus(dialog); schedule(); });
   dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => { if (!writing) dialog.close(); }));
   dialog.querySelector('.reconcile')?.addEventListener('click', () => { dialog.close(); void load(); });
 }

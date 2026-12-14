@@ -409,3 +409,27 @@ test('a refresh started before creation cannot hide a committed node or replace 
     expect((await h.center.registry.list()).length).toBe(1);
   } finally { await h.close(); }
 });
+
+test('a clipboard result from a closed authorization cannot confirm the next one', async ({ page }) => {
+  const h = await adminFixture();
+  try {
+    await loginAdmin(page, h.origin);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: () => new Promise(resolve => { window.finishCopy = resolve; }) } }));
+    for (const slug of ['first-copy', 'second-copy']) {
+      await page.locator('#new-key').click();
+      await page.locator('#key-name').fill(slug); await page.locator('#key-slug').fill(slug);
+      await page.locator('#create-key').click();
+      await expect(page.locator('#secret-dialog')).toBeVisible();
+      if (slug === 'first-copy') {
+        await page.locator('#copy-secret').click();
+        await page.locator('#secret-close').click();
+      }
+    }
+    await page.evaluate(() => window.finishCopy());
+    await expect(page.locator('#copy-state')).toHaveText('');
+    await page.locator('#copy-secret').click();
+    await page.evaluate(() => window.finishCopy());
+    await expect(page.locator('#copy-state')).toContainText('已复制');
+  } finally { await h.close(); }
+});
