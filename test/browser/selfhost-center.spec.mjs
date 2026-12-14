@@ -600,3 +600,33 @@ for (const edit of [false, true]) test('freeze submitted authorization fields un
     await expect(page.locator('#' + prefix + '-expiry')).toBeDisabled();
   } finally { await h.close(); }
 });
+
+for (const edit of [true, false]) test('an authorization reply with the wrong expiration requires reconciliation (edit=' + edit + ')', async ({ page }) => {
+  const h = await adminFixture(); let writes = 0;
+  try {
+    const node = edit && await h.center.registry.createKey({ name: '旧节点', slug: 'until' });
+    await loginAdmin(page, h.origin);
+    await page.route('**/admin/api/keys' + (edit ? '/' + node.id : ''), async route => {
+      writes++;
+      const response = await route.fetch(), json = await response.json();
+      json.expiresAt = null;
+      await route.fulfill({ response, json });
+    });
+    if (edit) {
+      await more(page, node.id, 'edit');
+      await page.locator('#edit-validity').selectOption('finite');
+    } else {
+      await page.locator('#new-key').click();
+      await page.locator('#key-name').fill('限时节点'); await page.locator('#key-slug').fill('until');
+      await page.locator('#key-never-expires').uncheck();
+    }
+    const prefix = edit ? 'edit' : 'key', date = new Date(Date.now() + 86400000);
+    await page.locator('#' + prefix + '-expiry').fill(new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    await page.locator('#' + prefix + '-form button[type="submit"]').click();
+    await expect(page.locator('#' + prefix + '-dialog .reconcile')).toBeVisible({ timeout: 1800 });
+    await expect(page.locator('#secret-dialog')).toBeHidden();
+    await page.locator('#' + prefix + '-dialog .reconcile').click();
+    await expect(page.locator('#key-list')).toContainText('到期');
+    expect(writes).toBe(1);
+  } finally { await h.close(); }
+});

@@ -241,7 +241,7 @@ $('key-form').addEventListener('submit', event => {
   const expected = target || body;
   void mutate($('key-dialog'), 'key-form-error', async () => {
     const value = await api(path, { method: 'POST', body });
-    if (value.slug !== expected.slug || value.name !== expected.name.trim() || (reissued && value.id !== expected.id)) {
+    if (value.slug !== expected.slug || value.name !== expected.name.trim() || value.expiresAt !== expiry.expiresAt || (reissued && value.id !== expected.id)) {
       throw Error('授权响应与所选节点不符');
     }
     return value;
@@ -250,7 +250,14 @@ $('key-form').addEventListener('submit', event => {
 $('edit-form').addEventListener('submit', event => {
   event.preventDefault(); const body = { name: $('edit-name').value, revision: target.revision };
   try { if ($('edit-validity').value !== 'keep') Object.assign(body, expiration('edit', $('edit-validity').value === 'forever')); } catch (error) { $('edit-error').textContent = error.message; return; }
-  const id = target.id; void mutate($('edit-dialog'), 'edit-error', () => api('/api/keys/' + id, { method: 'PATCH', body }));
+  const { id, slug, expiresAt } = target;
+  const expectedExpiry = Object.hasOwn(body, 'expiresAt') ? body.expiresAt : expiresAt;
+  void mutate($('edit-dialog'), 'edit-error', async () => {
+    const value = await api('/api/keys/' + id, { method: 'PATCH', body });
+    if (value.id !== id || value.slug !== slug || value.name !== body.name.trim() || value.expiresAt !== expectedExpiry) {
+      throw Error('修改响应与所选节点或有效期不符');
+    }
+  });
 });
 $('confirm-form').addEventListener('submit', event => { event.preventDefault(); const action = pendingAction; void mutate($('confirm-dialog'), 'confirm-error', () => api(action.path, { method: action.method, body: { revision: action.revision } })); });
 $('login-form').addEventListener('submit', async event => {
