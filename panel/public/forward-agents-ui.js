@@ -101,8 +101,10 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     $('forward-agent-key').value = '';
     try {
       const value = await api('/api/forward/agents/key?id=' + id, { signal: request.signal });
-      if (epoch !== generation || id !== selectedId || !live()) return;
+      // Rotation can retire a completed read without changing the selected slot.
+      if (keyRequest !== request || request.signal.aborted || epoch !== generation || id !== selectedId || !live()) return;
       if (value.id !== id || !Number.isSafeInteger(value.revision) || typeof value.key !== 'string' || !value.key.startsWith('COCA2.') || value.key.length > 2048) throw Error('助手 key 响应无效');
+      if (value.revision < selected().keyRevision) return;
       keyRevision = value.revision; $('forward-agent-key').value = value.key;
     } catch (error) { if (epoch === generation && id === selectedId && live() && !request.signal.aborted) message(error.message); }
     finally { clearTimeout(timeout); if (keyRequest === request) keyRequest = null; update(); }

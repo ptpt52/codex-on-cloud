@@ -158,3 +158,34 @@ test('a delayed key response cannot replace the key belonging to a subsequently 
   expect((await choose(page,3)).key).toBe(third.key);release();await expect(page.locator('#forward-agent-key')).toHaveValue(third.key);expect(first.key).not.toBe(third.key);
  } finally {release?.();await app.close();}
 });
+
+test('a key read completed before rotation cannot replace its successor for the same helper', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await login(page, app);
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (new URL(args[0], location.href).pathname === '/api/forward/agents/key') {
+          window.fetch = original;
+          const snapshot = await response.json();
+          response.json = () => new Promise(resolve => { window.releasePreviousKey = () => resolve(snapshot); });
+        }
+        return response;
+      };
+    });
+    await page.locator('#forward-button').click();
+    await page.waitForFunction(() => !!window.releasePreviousKey);
+    await page.locator('#forward-agent-rekey').click();
+    await page.locator('#forward-agent-confirm-accept').click();
+    await page.waitForFunction(() => !!document.getElementById('forward-agent-key').value);
+    const preserved = await page.evaluate(async () => {
+      const field = document.getElementById('forward-agent-key'), current = field.value;
+      window.releasePreviousKey();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return field.value === current;
+    });
+    expect(preserved).toBe(true);
+  } finally { await app.close(); }
+});
