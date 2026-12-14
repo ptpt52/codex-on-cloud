@@ -195,10 +195,13 @@ jobs:
             projects: --project=webkit-phone --shard=2/2
           - target: webkit-tablet-1
             engine: webkit
-            projects: --project=webkit-tablet --shard=1/2
+            projects: --project=webkit-tablet --shard=1/3
           - target: webkit-tablet-2
             engine: webkit
-            projects: --project=webkit-tablet --shard=2/2
+            projects: --project=webkit-tablet --shard=2/3
+          - target: webkit-tablet-3
+            engine: webkit
+            projects: --project=webkit-tablet --shard=3/3
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

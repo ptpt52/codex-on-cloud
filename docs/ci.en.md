@@ -20,7 +20,7 @@ The workflow and lockfiles specify versions and time limits. Actions retains art
 
 If browser system dependencies fail to install, CI moves to the next mirror with a verified Ubuntu signature and refreshes the package indexes before trying again. There are at most three mirrors. CI downloads the pinned browser after the system dependencies are ready.
 
-Chromium desktop, phone and tablet, Firefox desktop, and all three WebKit configurations each run in two shards with one worker per shard. Up to five browser jobs run at once. Documentation-only pull requests skip this matrix and the separate Chromium regression. Pushes after merges and manual runs still run both.
+WebKit tablet runs in three shards. Chromium desktop, phone and tablet, Firefox desktop, and WebKit desktop and phone each run in two shards. Each shard uses one worker. Up to five browser jobs run at once. Documentation-only pull requests skip this matrix and the separate Chromium regression. Pushes after merges and manual runs still run both.
 
 ## Run checks locally
 
