@@ -6,7 +6,7 @@ import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as util from 'node:util';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readBackendRevisions } from '../native/backend-version.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -14,6 +14,7 @@ export const VERIFY_LIMITS = Object.freeze({ config: 65536, response: 512 * 1024
 const FAILURE_REASONS = Object.freeze({
   http_status: '接口返回非 200 状态。', response_format: '接口响应格式无效。', node_identity: '实际入口返回了不同的节点身份。',
   not_ready: '入口、任务宿主或文件服务尚未就绪。', ui_mismatch: '实际入口界面与当前仓库版本不一致。',
+  relay_status: 'WebSocket 中转未返回节点的匿名访问拒绝状态。',
   backend_mismatch: '后台组件未加载当前源码，或运行版本无法核验。',
   helper_manifest: '助手清单不完整、构建混用或最终入口不匹配。', helper_hash: '助手文件大小或 SHA256 不匹配。', helper_build: '助手构建不是指定版本。',
   helper_windows_release: 'Windows 助手与节点配置的已验签 Release 不一致。',
@@ -78,6 +79,12 @@ export function verificationRequest(target, { ca, method = 'GET', headers = {}, 
         try { resolve(new Response([204, 205, 304].includes(response.statusCode) ? null : bytes.subarray(0, size), { status: response.statusCode, headers: resultHeaders })); }
         catch { reject(Error('response')); }
       });
+    });
+    // No verification probe may own a viewer. A proxy that unexpectedly
+    // accepts the upgrade must not leave an open socket or a pending check.
+    request.once('upgrade', (response, socket) => {
+      socket.destroy();
+      reject(failure('relay_status', response.statusCode));
     });
     request.on('error', reject); request.end(body);
   });
@@ -190,7 +197,7 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
       const reason = Object.hasOwn(FAILURE_REASONS, error?.verificationReason) ? error.verificationReason : Object.hasOwn(NETWORK_REASONS, error?.code) ? error.code : null;
       add(id, 'fail', FAILURE_REASONS[reason] || NETWORK_REASONS[reason] || '检查未通过。', hint);
       if (reason) report.checks.at(-1).reason = reason;
-      if (reason === 'http_status' && Number.isInteger(error.httpStatus) && error.httpStatus >= 100 && error.httpStatus <= 599) report.checks.at(-1).httpStatus = error.httpStatus;
+      if (['http_status', 'relay_status'].includes(reason) && Number.isInteger(error.httpStatus) && error.httpStatus >= 100 && error.httpStatus <= 599) report.checks.at(-1).httpStatus = error.httpStatus;
       return null;
     }
   };
@@ -238,6 +245,21 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
     return true;
   }, config.role === 'node' ? '实际节点入口、任务宿主和文件服务已就绪，已配置的节点身份匹配。' : '中心实际 HTTPS 入口健康检查通过。', '检查最终域名、完整节点路径、TLS、宿主和文件服务；网关当前默认节点必须与本机身份一致。');
   if (config.role === 'node' && !config.nodeId) add('node-identity', 'manual', '本机未保存固定 NODE_ID，只能核对所配置的域名与路径，无法独立确认固定节点身份。');
+  // A Tunnel can serve HTTPS while every WebSocket fails before reaching
+  // the Unix socket. Exercise the upgrade path without a session or claim.
+  let relayVerified = true;
+  if (ready && config.role === 'node' && ['cloudflare', 'cloudflare-gateway'].includes(config.kind)) {
+    relayVerified = await attempt('relay-upgrade', async () => {
+      const path = 'session/connect' + (config.nodeId ? '?node=' + config.nodeId : '');
+      const response = await fetch(path, { headers: {
+        connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13',
+        'sec-websocket-key': randomBytes(16).toString('base64'),
+      } });
+      if (response.status !== 401) throw failure('relay_status', response.status);
+      if ((response.headers.get('x-codex-node-id') || '') !== config.nodeId) throw failure('node_identity');
+      return true;
+    }, 'WebSocket 升级请求到达目标节点，匿名请求按预期返回 401。', '检查 Tunnel 日志和 WebSocket 转发。若出现 no Host in request URL，按部署验收指南核对 QUIC。');
+  }
   if (config.role === 'node') await attempt('ui', async () => {
     const expected = await (dependencies.expectedUI || expectedUI)(config), actual = await json(await fetch('ui-version'));
     if (!/^[a-f0-9]{24}$/.test(actual.revision) || actual.revision !== expected) throw failure('ui_mismatch');
@@ -274,7 +296,7 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
     else add('forward-artifacts', 'skip', '未要求且未发现已发布助手；如需要助手，请增加 --forward。');
     if (helpers) report.deployment.helperBuild = helpers[0].build;
   }
-  if (options.login && ready) {
+  if (options.login && ready && relayVerified) {
     let cookie, csrf;
     const prefix = config.role === 'center' ? 'admin/' : '';
     const loggedIn = await attempt('login', async () => {
@@ -319,7 +341,7 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
       if (cookie && typeof csrf === 'string' && /^[a-f0-9]{48}$/.test(csrf)) await attempt('logout', async () => (await fetch(prefix + 'api/logout', { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: '{}' })).status === 200, '验证会话已注销。', '注销结果未确认，请在账号管理中核对验证会话。');
       else if (cookie) add('logout', 'manual', '登录响应无效，验证会话的注销未确认；请核对账号会话。');
     }
-  } else add('login', 'manual', options.login ? '入口身份未核验通过，未发送登录凭据。' : '尚未验证实际账号登录；可增加 --login，或在浏览器人工验证。');
+  } else add('login', 'manual', options.login ? '入口或中转检查未通过，未发送登录凭据。' : '尚未验证实际账号登录；可增加 --login，或在浏览器人工验证。');
   if (helpers) {
     if (!report.checks.some(check => check.id === 'forward-publication')) add('forward-publication', 'manual', '尚未核对已认证入口的下载列表；可增加 --login。');
     add('forward-device', 'manual', '从实际入口下载所用平台助手，核对 SHA256，连接目标电脑并验证所需 TCP / 串口规则。');

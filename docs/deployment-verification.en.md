@@ -18,13 +18,26 @@ The default checks do not sign in. To verify a real account and published helper
 npm run verify:deployment -- --login --forward
 ```
 
-`--login` reads the local private password file, creates one verification session, runs the checks and signs out. The default checks create no session. The verifier checks the entry's identity before sending credentials and attempts login once. The screen stays locked if already locked, and the verifier does not take control.
+`--login` reads the local private password file, creates one verification session, runs the checks and signs out. The default checks create no session. The verifier checks the entry's identity and the applicable Cloudflare relay before sending credentials. It attempts login once. The screen stays locked if already locked, and the verifier does not take control.
 
 Updated nodes and self-hosted centers use an available administrator session slot. When all eight slots are occupied, verification returns HTTP 429 and preserves existing logins. Verification sessions live only in memory, expire within five minutes and end on service restart. When space is tight, a regular login replaces a verification session first. Older services may still treat verification as a regular login with the usual lifetime and replacement rules.
 
 Pass `--forward` if you require helpers, so a missing build is reported. The verifier also checks previously published local packages when it finds a publication record, even without this option.
 
 On nodes configured to use a signed Windows release, it checks the published manifest SHA256, full source commit and both Windows file digests against the saved configuration. Verify the publisher on the target computer as described in the [code signing policy](windows-signing.en.md).
+
+### Cloudflare relay check
+
+For standalone Tunnels and Cloudflare gateway nodes, `relay-upgrade` sends one anonymous WebSocket upgrade request to `/session/connect` at the active entry. It expects HTTP 401 and checks the node identity. It sends no credentials and never claims a viewer. If the check fails, verification skips the subsequent login. A pass confirms that the upgrade reached the authentication boundary. Verify bidirectional traffic after login in a browser.
+
+If `/readyz` succeeds but `relay-upgrade` returns 502, check the Tunnel logs for the same time. If the Tunnel uses a private Unix socket and HTTP/2 and reports `http: no Host in request URL`, first confirm that outbound UDP for Cloudflare Tunnel is allowed. Record the previous value, set `TUNNEL_PROTOCOL=quic` in the node's local `.env`, then run the commands below. Restarting the tunnel briefly interrupts public connections while tasks keep running.
+
+```sh
+systemctl --user restart codex-cloud-tunnel.service
+npm run verify:deployment -- --login
+```
+
+If QUIC cannot register, restore the previous value, restart the tunnel again and check outbound connectivity. Keep the private socket and Host and Origin checks in place. See [Cloudflare's protocol settings](https://developers.cloudflare.com/tunnel/advanced/run-parameters/#protocol).
 
 ## Self-hosted centers
 
@@ -50,6 +63,7 @@ For private CAs, a node uses its saved `SELFHOST_CA_FILE`. To specify a trusted 
 | Configuration | Mode, fixed identity, final hostname and full node path, consistency with gateway or center settings | Center role, hostname and configuration |
 | Services and environment | User services for the mode, applicable tunnel or frpc. Reuses `deploy --check`, including `native:doctor` and applicable WSL checks, plus `server:doctor` on a self-hosted node. | Center, frps, Caddy and coturn system services |
 | Actual entry | `/readyz` on the full path, node identity, task host and file service | HTTPS `/healthz`, public homepage, `/admin/` login page and anonymous node list |
+| Cloudflare relay | Anonymous WebSocket upgrade returns 401 and matches the expected node identity | N/A |
 | UI | `/ui-version` matches the UI revision generated from the checkout | Admin subpath is reachable |
 | Optional login | Node admin login, workspace mode and logout | Center admin login and logout |
 | Backend revision (with `--login`) | Panel, management and file services, plus execution service in desktop mode | Center service |

@@ -340,3 +340,56 @@ test('authenticated verification reports stale or missing backend components wit
     assert(!calls.some(call => /claim|restart|unlock/.test(call.url)));
   }
 });
+
+test('Tunnel verification reaches the actual anonymous WebSocket gate without creating a viewer', async t => {
+  const app = await fixture({ mode: 'terminal', nodeId: id }); t.after(() => app.close());
+  const c = config(resolve('.'), { kind: 'cloudflare-gateway', entry: app.config.origin + '/', forwardDirectory: join(await temporary(t), 'helpers') });
+  const upgrades = [];
+  app.panel.server.prependListener('upgrade', req => upgrades.push({ url: req.url, headers: req.headers }));
+  const report = await verifyDeployment({}, { loadConfig: async () => c, run: goodRun });
+  assert.equal(status(report, 'relay-upgrade'), 'pass');
+  assert.equal(upgrades.length, 1);
+  assert.equal(upgrades[0].url, '/session/connect?node=' + id);
+  assert.equal(upgrades[0].headers.origin, app.config.origin);
+  assert.equal(upgrades[0].headers.upgrade, 'websocket');
+  assert.equal(Buffer.from(upgrades[0].headers['sec-websocket-key'], 'base64').length, 16);
+  assert.equal(upgrades[0].headers.cookie, undefined);
+  assert.equal(app.terminalConnections, 0);
+  assert.deepEqual(app.inputCalls, []);
+});
+
+test('a healthy HTTPS entry cannot hide a broken or misrouted Tunnel upgrade', async t => {
+  const c = config(await temporary(t), { kind: 'cloudflare' });
+  for (const code of [502, 302, 200, 401]) {
+    const calls = [];
+    const report = await verifyDeployment({ login: true }, dependencies(c, calls, {
+      '/session/connect': json({ detail: secret }, code, { 'x-codex-node-id': '0'.repeat(32) }),
+    }));
+    assert.equal(status(report, 'entry'), 'pass');
+    const check = report.checks.find(item => item.id === 'relay-upgrade');
+    assert.equal(check.status, 'fail');
+    assert.equal(check.reason, code === 401 ? 'node_identity' : 'relay_status');
+    assert.equal(check.httpStatus, code === 401 ? undefined : code);
+    assert(!report.summary.automatedOk);
+    assert(!JSON.stringify(report).includes(secret));
+    assert(!calls.some(call => call.method === 'POST'));
+  }
+});
+
+test('an unexpected anonymous upgrade closes the socket without sending any frames', { timeout: 8000 }, async t => {
+  const server = http.createServer();
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(() => server.close());
+  let bytes = 0;
+  const closed = new Promise(resolve => server.once('upgrade', (_req, socket) => {
+    socket.on('data', chunk => { bytes += chunk.length; });
+    socket.on('end', () => socket.end());
+    socket.once('close', resolve);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+  }));
+  await assert.rejects(verificationRequest('http://127.0.0.1:' + server.address().port + '/', {
+    headers: { connection: 'Upgrade', upgrade: 'websocket' },
+  }), { verificationReason: 'relay_status', httpStatus: 101 });
+  await closed;
+  assert.equal(bytes, 0);
+});

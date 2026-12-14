@@ -18,13 +18,26 @@ npm run verify:deployment
 npm run verify:deployment -- --login --forward
 ```
 
-`--login` 从本机私有密码文件读取密码，创建一个验收会话，检查后注销。它不会解锁屏幕或接管控制权。默认检查不创建会话。登录不自动重试，入口身份未核对通过时不会发送凭据。
+`--login` 从本机私有密码文件读取密码，创建一个验收会话，检查后注销。它不会解锁屏幕或接管控制权。默认检查不创建会话。登录不自动重试，入口身份或中转检查未通过时不会发送凭据。
 
 新版节点和自建中心只用空闲的管理员会话名额，8 个名额已满时返回 HTTP 429，保留所有已有登录。验收会话只存在于内存中，最长有效 5 分钟，重启服务后失效。名额紧张时普通登录优先替换验收会话。旧版服务可能仍将验收当作普通登录，沿用原有效期和替换规则。
 
 需要助手时应显式传 `--forward`，避免“尚未构建”被当作未选择功能。已经发现本机助手发布记录时，即使未传此选项，也会检查现有包。
 
 配置了 Windows 签名 Release 的节点还会核对已发布清单与持久配置中的 SHA256、完整源码提交及两个 Windows 文件摘要。目标电脑的发布者核验见 [Code signing policy](windows-signing.md)。
+
+### Cloudflare 中转检查
+
+对独立 Tunnel 和 CF 网关节点，`relay-upgrade` 会向当前入口的 `/session/connect` 发送一次匿名 WebSocket 升级请求。预期结果为 HTTP 401，并核对节点身份。请求不带登录凭据，不接管查看器。如果中转检查失败，验收命令会跳过后续登录。通过此项只能确认升级请求已到达认证入口。登录后的双向传输仍需用浏览器验证。
+
+若 `/readyz` 正常而 `relay-upgrade` 返回 502，检查同一时刻的 Tunnel 日志。若使用私有 Unix 套接字和 HTTP/2 回连，且出现 `http: no Host in request URL`，先确认节点允许 Cloudflare Tunnel 的出站 UDP。保留原配置值，在本机 `.env` 中设置 `TUNNEL_PROTOCOL=quic`，然后执行以下命令。隧道重启会短暂中断公网连接，任务继续运行。
+
+```sh
+systemctl --user restart codex-cloud-tunnel.service
+npm run verify:deployment -- --login
+```
+
+若 QUIC 无法注册，恢复原配置值并再次重启隧道，检查出站网络。保留私有套接字和 Host、Origin 检查。参见 [Cloudflare 的协议配置说明](https://developers.cloudflare.com/tunnel/advanced/run-parameters/#protocol)。
 
 ## 自建中心
 
@@ -50,6 +63,7 @@ sudo /opt/codex-selfhost/bin/node \
 | 部署配置 | 模式、固定身份、最终域名及完整节点路径、网关／中心配置一致性 | 中心角色、域名与配置一致性 |
 | 服务与环境 | 对应模式的用户服务、适用的 Tunnel／frpc；复用 `deploy --check`，含 `native:doctor` 和适用的 WSL 检查；自建节点另复用 `server:doctor` | center、frps、Caddy、coturn 系统服务 |
 | 真实入口 | 完整路径的 `/readyz`，核对身份、任务宿主及文件服务 | HTTPS `/healthz`、公开首页、`/admin/` 登录页、匿名节点列表 |
+| Cloudflare 中转 | 匿名 WebSocket 升级请求返回 401，核对目标节点身份 | 不适用 |
 | 界面 | `/ui-version` 与当前仓库生成的界面版本匹配 | 管理子路径可访问 |
 | 可选登录 | 节点管理员登录、部署模式及验证会话注销 | 中心管理员登录及验证会话注销 |
 | 后台版本（需 `--login`） | 面板、管理、文件服务；桌面模式另核对执行服务 | 中心服务 |
