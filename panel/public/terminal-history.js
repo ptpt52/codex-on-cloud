@@ -241,7 +241,9 @@ export function createTerminalHistory(term, host, { allowed, composing, navigate
         if (disposed || renderController !== controller || view !== snapshot) return;
         renderController = undefined; archive.removeAttribute('aria-busy'); done();
         const ready = renderReady, navigate = renderNavigate; renderReady = undefined; renderNavigate = false;
-        applySearch(navigate); ready?.(); update();
+        // Apply the initial viewport before an explicit search jump queued
+        // while the snapshot was rendering.
+        ready?.(); applySearch(navigate); update();
       }).catch(error => {
         if (disposed || renderController !== controller) return;
         renderController = undefined; renderReady = undefined; renderNavigate = false; archive.removeAttribute('aria-busy');

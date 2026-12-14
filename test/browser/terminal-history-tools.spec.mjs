@@ -467,3 +467,39 @@ test('exporting a snapshot retires an older copy fallback without interrupting t
     expect(app.terminalInputs).toEqual([]);
   } finally { await app.close(); }
 });
+
+test('history navigation during asynchronous rendering wins over the initial scroll position', async ({ page }) => {
+  const app = await fixture({ terminalHistory: 'FIND-ME-FIRST\n' + 'slow history row\n'.repeat(2400) });
+  try {
+    const frame = await login(page, app);
+    await frame.evaluate(() => {
+      const Native = window.MessageChannel;
+      window.MessageChannel = class extends Native {
+        constructor() {
+          super();
+          if (!document.getElementById('history-archive').hasAttribute('aria-busy')) return;
+          window.MessageChannel = Native;
+          const port = this.port2, post = port.postMessage.bind(port);
+          port.postMessage = (...args) => {
+            port.postMessage = post;
+            window.releaseRender = () => post(...args);
+          };
+        }
+      };
+    });
+    await frame.locator('#history-up').click();
+    await frame.waitForFunction(() => !!window.releaseRender, null, { timeout: 4000 });
+    await frame.locator('#history-tools-toggle').click();
+    await page.locator('#history-query').fill('FIND-ME-FIRST');
+    await page.locator('#history-query').press('Enter');
+    await frame.evaluate(() => window.releaseRender());
+    await expect(page.locator('#history-find-state')).toContainText('1/1');
+    const archive = frame.locator('#history-archive');
+    await expect(archive.locator('mark[data-current=true]')).toHaveText('FIND-ME-FIRST');
+    expect(await archive.evaluate(root => {
+      const match = root.querySelector('mark[data-current=true]').getBoundingClientRect();
+      return match.bottom > root.getBoundingClientRect().top && match.top < root.getBoundingClientRect().bottom;
+    })).toBe(true);
+    expect(app.terminalInputs).toEqual([]);
+  } finally { await app.close(); }
+});
