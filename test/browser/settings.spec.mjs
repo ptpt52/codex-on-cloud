@@ -339,3 +339,23 @@ test('wrong live dimensions cannot confirm an application just because the old c
     expect(app.managementStats).toMatchObject({ restarts: 0, viewportResizes: 0 });
   } finally { await app.close(); }
 });
+
+test('a failed resize reconciliation keeps writes disabled until settings can be read', async ({ page }) => {
+  const app = await fixture({ rfb: true, viewport: true, rfbSize: { width: 1600, height: 3200 } });
+  let writes = 0;
+  try {
+    await open(page, app, '1600 × 3200');
+    await page.locator('#desktop-height').fill('1200');
+    await page.locator('#save-desktop-settings').click();
+    await expect(page.locator('#apply-desktop-settings')).toBeEnabled();
+    await page.route('**/api/desktop/resolution', route => { writes++; return route.fulfill({ status: 409, json: { error: '设置已变化' } }); });
+    await page.route('**/api/desktop/settings', route => route.fulfill({ status: 503, json: { error: '读取失败' } }), { times: 1 });
+    await page.locator('#apply-desktop-settings').click();
+    await expect(page.locator('#desktop-settings-status')).toContainText('设置已变化');
+    await expect(page.locator('#desktop-settings-status')).toContainText('读取失败', { timeout: 1800 });
+    await expect(page.locator('#apply-desktop-settings')).toBeDisabled();
+    await page.locator('#refresh-desktop-settings').click();
+    await expect(page.locator('#apply-desktop-settings')).toBeEnabled();
+    expect(writes).toBe(1);
+  } finally { await app.close(); }
+});

@@ -2031,8 +2031,8 @@ async function settingsAction(path, body) {
       await waitForViewport(expected, controller.signal).catch(() => {});
     }
     if (live) await loadDesktopSettings(true);
-    settingsLoadError = '';
     settingsActionStatus = live && (!error.status || error.status >= 500) ? '分辨率应用结果未确认，请刷新设置查看；不会自动重试或重启桌面。' : error.message;
+    if (live && settingsLoadError) settingsLoadError = [settingsActionStatus, settingsLoadError].join(' ');
   }
   finally {
     clearTimeout(timeout);
