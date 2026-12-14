@@ -15,9 +15,15 @@ async function login(page, app) {
       constructor(...args) { super(...args); window.streamPeers.push(this); }
       createDataChannel(label, options) {
         const channel = super.createDataChannel(label, options);
-        if (label === 'codex-health') { const send = channel.send.bind(channel); channel.send = bytes => { window.streamHealthPings++; send(bytes); }; }
+        const ping = () => {
+          window.streamHealthPings++;
+          // Record the original peer at its first resumed heartbeat. A later
+          // automatic route probe may create a candidate before the next poll.
+          if (window.retainedNetworkPeers?.includes(this)) window.resumePing ??= { peers: window.streamPeers.length, state: this.connectionState };
+        };
+        if (label === 'codex-health') { const send = channel.send.bind(channel); channel.send = bytes => { ping(); send(bytes); }; }
         if (label === 'codex-terminal') { const send = channel.send.bind(channel); channel.send = bytes => {
-          try { if (JSON.parse(new TextDecoder().decode(bytes.subarray(4))).type === 'health') window.streamHealthPings++; } catch {}
+          try { if (JSON.parse(new TextDecoder().decode(bytes.subarray(4))).type === 'health') ping(); } catch {}
           send(bytes);
         }; }
         channel.addEventListener('message', event => {
@@ -61,7 +67,7 @@ for (const seamless of [true, false]) test(`an offline hint preserves a working 
     await frame.evaluate(() => { Object.defineProperty(navigator, 'onLine', { configurable: true, value: true }); window.dispatchEvent(new Event('online')); });
     await expect.poll(() => frame.evaluate(() => window.streamHealthPings), { timeout: 5000 }).toBeGreaterThan(before.pings);
     await expect(page.locator('#diag-transport')).toContainText('WebRTC');
-    expect(await frame.evaluate(() => window.streamPeers.length)).toBe(before.peers);
+    expect(await frame.evaluate(() => window.resumePing)).toEqual({ peers: before.peers, state: 'connected' });
     expect(app.terminalInputs).toEqual([]); expect(app.inputCalls).toEqual([]);
   } finally { await app.close(); }
 });
