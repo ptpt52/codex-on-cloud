@@ -62,9 +62,13 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
       }
     }
   }
+  function resetUnlock() {
+    unlockController?.abort(); unlockController = null;
+    $('unlock-password').value = '';
+  }
   function unlock() {
     if (!canUnlock() || !needsUnlock() || unlockDialog.open) return;
-    $('unlock-password').value = ''; $('unlock-error').textContent = ''; unlockDialog.showModal(); $('unlock-password').focus({ preventScroll: true });
+    resetUnlock(); $('unlock-error').textContent = ''; unlockDialog.showModal(); $('unlock-password').focus({ preventScroll: true });
   }
   $('unlock-form').addEventListener('submit', async event => {
     event.preventDefault(); if (unlocking || !canUnlock()) return;
@@ -84,7 +88,7 @@ export function createAccessUI({ api, allowed, canUnlock, needsUnlock, lockEnabl
     finally { if (unlockController === request) unlockController = null; unlocking = false; update(); }
   });
   for (const id of ['unlock-cancel', 'unlock-close']) $(id).addEventListener('click', () => unlockDialog.close());
-  unlockDialog.addEventListener('close', () => { unlockController?.abort(); unlockController = null; $('unlock-password').value = ''; });
+  unlockDialog.addEventListener('close', () => { if (!unlockDialog.open) resetUnlock(); });
   $('access-settings-button').addEventListener('click', () => void open());
   retry.addEventListener('click', () => { if (dialog.open && !current) void open(); });
   $('access-close').addEventListener('click', () => dialog.close());

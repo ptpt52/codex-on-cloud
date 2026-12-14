@@ -353,3 +353,22 @@ test('a mismatched temporary account reply cannot offer the submitted password f
     expect(writes).toBe(1);
   } finally { await app.close(); }
 });
+
+test('a queued close event does not erase new input in a reopened unlock dialog', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await configure(app); await login(page, app);
+    await expect(page.locator('#unlock-dialog')).toBeVisible();
+    await page.evaluate(() => {
+      document.getElementById('unlock-cancel').click();
+      document.getElementById('takeover-button').click();
+      document.getElementById('unlock-password').value = 'new';
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    await expect(page.locator('#unlock-dialog')).toBeVisible();
+    expect(await page.locator('#unlock-password').evaluate(input => input.value.length)).toBe(3);
+    await page.locator('#unlock-close').click();
+    await expect(page.locator('#unlock-password')).toHaveValue('');
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});
