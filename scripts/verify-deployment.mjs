@@ -338,7 +338,11 @@ export async function verifyDeployment(options = {}, dependencies = {}) {
         return true;
       }, '实际入口发布的四项助手下载与本机构建一致。', '检查节点入口和助手发布；不要使用旧域名或缺少节点路径的包。');
     } finally {
-      if (cookie && typeof csrf === 'string' && /^[a-f0-9]{48}$/.test(csrf)) await attempt('logout', async () => (await fetch(prefix + 'api/logout', { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: '{}' })).status === 200, '验证会话已注销。', '注销结果未确认，请在账号管理中核对验证会话。');
+      if (cookie && typeof csrf === 'string' && /^[a-f0-9]{48}$/.test(csrf)) await attempt('logout', async () => {
+        const result = await json(await fetch(prefix + 'api/logout', { method: 'POST', headers: { cookie, 'x-csrf-token': csrf, 'content-type': 'application/json' }, body: '{}' }));
+        if (result?.ok !== true) throw failure('response_format');
+        return true;
+      }, '验证会话已注销。', '注销结果未确认，请在账号管理中核对验证会话。');
       else if (cookie) add('logout', 'manual', '登录响应无效，验证会话的注销未确认；请核对账号会话。');
     }
   } else add('login', 'manual', options.login ? '入口或中转检查未通过，未发送登录凭据。' : '尚未验证实际账号登录；可增加 --login，或在浏览器人工验证。');

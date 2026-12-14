@@ -393,3 +393,20 @@ test('an unexpected anonymous upgrade closes the socket without sending any fram
   await closed;
   assert.equal(bytes, 0);
 });
+
+test('logout verification requires a positive JSON acknowledgement without retrying', async t => {
+  const c = config(await temporary(t));
+  for (const response of [
+    new Response(secret, { headers: { 'content-type': 'text/html' } }),
+    json({ ok: false, error: secret }), json({ ok: 'true' }), json(null),
+    json({ ok: true }, 503),
+  ]) {
+    const calls = [];
+    const report = await verifyDeployment({ login: true }, dependencies(c, calls, { '/api/logout': response }));
+    assert.equal(status(report, 'login'), 'pass');
+    assert.equal(status(report, 'logout'), 'fail');
+    assert.equal(report.summary.automatedOk, false);
+    assert.equal(calls.filter(call => call.url.endsWith('/api/logout')).length, 1);
+    assert(!JSON.stringify(report).includes(secret));
+  }
+});
