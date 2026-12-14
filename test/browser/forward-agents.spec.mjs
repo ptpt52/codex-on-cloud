@@ -159,33 +159,54 @@ test('a delayed key response cannot replace the key belonging to a subsequently 
  } finally {release?.();await app.close();}
 });
 
+async function holdForwardRead(page, path) {
+  await page.evaluate(path => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (new URL(args[0], location.href).pathname === path) {
+        window.fetch = original;
+        const snapshot = await response.json();
+        response.json = () => new Promise(resolve => { window.releaseForwardRead = () => resolve(snapshot); });
+      }
+      return response;
+    };
+  }, path);
+}
+
 test('a key read completed before rotation cannot replace its successor for the same helper', async ({ page }) => {
   const app = await fixture({ rfb: true });
   try {
     await login(page, app);
-    await page.evaluate(() => {
-      const original = window.fetch;
-      window.fetch = async (...args) => {
-        const response = await original(...args);
-        if (new URL(args[0], location.href).pathname === '/api/forward/agents/key') {
-          window.fetch = original;
-          const snapshot = await response.json();
-          response.json = () => new Promise(resolve => { window.releasePreviousKey = () => resolve(snapshot); });
-        }
-        return response;
-      };
-    });
+    await holdForwardRead(page, '/api/forward/agents/key');
     await page.locator('#forward-button').click();
-    await page.waitForFunction(() => !!window.releasePreviousKey);
+    await page.waitForFunction(() => !!window.releaseForwardRead);
     await page.locator('#forward-agent-rekey').click();
     await page.locator('#forward-agent-confirm-accept').click();
     await page.waitForFunction(() => !!document.getElementById('forward-agent-key').value);
     const preserved = await page.evaluate(async () => {
       const field = document.getElementById('forward-agent-key'), current = field.value;
-      window.releasePreviousKey();
+      window.releaseForwardRead();
       await new Promise(resolve => requestAnimationFrame(resolve));
       return field.value === current;
     });
     expect(preserved).toBe(true);
+  } finally { await app.close(); }
+});
+
+test('a stale helper refresh cannot undo the rule list received after a save', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app); await open(page);
+    await holdForwardRead(page, '/api/forward/agents');
+    await page.locator('#forward-refresh').click();
+    await page.waitForFunction(() => !!window.releaseForwardRead);
+    await add(page, '新增映射');
+    await page.evaluate(async () => {
+      window.releaseForwardRead();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    expect(await page.locator('#forward-agent-rules article').count()).toBe(1);
+    await expect(page.locator('#forward-agent-rules')).toContainText('新增映射');
   } finally { await app.close(); }
 });

@@ -114,7 +114,8 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
     const epoch = generation, request = reading = new AbortController(), timeout = setTimeout(() => request.abort(), 8000);
     try {
       const value = await api('/api/forward/agents', { signal: request.signal });
-      if (epoch !== generation || !live()) return;
+      if (reading !== request || epoch !== generation || !live()) return;
+      request.signal.throwIfAborted();
       if (value.protocol !== 2 || !Array.isArray(value.agents) || value.agents.length > 8 || value.agents.some(a => !Number.isInteger(a.slot) || a.slot < 1 || a.slot > 8 || a.name !== '助手' + a.slot) || new Set(value.agents.map(a => a.slot)).size !== value.agents.length || (canManage() ? value.agents.length !== 8 || value.agents.some((a, i) => a.slot !== i + 1) : value.readOnly !== true)) throw Error('固定助手配置无效，请检查节点版本');
       agents = value.agents; statusKnown = true;
       const agent = agents.find(a => a.slot === selectedSlot) || agents[0];
