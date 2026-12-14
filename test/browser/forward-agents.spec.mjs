@@ -265,3 +265,31 @@ test('helper key read timeouts stay visible until the key itself is available ag
     await expect(status).toBeEmpty();
   } finally { await app.close(); }
 });
+
+test('confirming a rule change performs one reconciliation and discarding a draft performs none', async ({ page }) => {
+  const app = await fixture({ rfb: true, forwardPorts: '*' });
+  try {
+    await login(page, app);
+    await page.evaluate(() => {
+      // Keep periodic refresh outside this check for action-triggered requests.
+      const later = window.setTimeout, fetch = window.fetch.bind(window);
+      window.setTimeout = (fn, ms, ...args) => later(fn, ms === 3000 ? 60000 : ms, ...args);
+      window.reads = 0;
+      window.fetch = (url, options) => {
+        if (url === '/api/forward/agents') window.reads++;
+        return fetch(url, options);
+      };
+    });
+    await open(page); await add(page, '初始规则');
+    const before = await page.evaluate(() => window.reads);
+    const confirm = page.locator('#forward-agent-confirm-accept');
+    await page.getByRole('button', { name: '停用规则', exact: true }).click();
+    await confirm.click();
+    await expect(page.getByRole('button', { name: '启用规则', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.reads)).toBe(before + 1);
+    await page.locator('#forward-rule-add').click(); await page.locator('#forward-rule-name').fill('放弃草稿');
+    await page.locator('#forward-rule-cancel').click(); await confirm.click();
+    await expect(page.locator('#forward-rule-dialog')).toBeHidden();
+    expect(await page.evaluate(() => window.reads)).toBe(before + 1);
+  } finally { await app.close(); }
+});

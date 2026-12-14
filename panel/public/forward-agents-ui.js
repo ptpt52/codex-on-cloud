@@ -198,6 +198,11 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
       return null;
     } finally { clearTimeout(timeout); if (pending === request) pending = null; update(); }
   }
+  async function mutateAndRefresh(path, body) {
+    const epoch = generation;
+    await mutate(path, body);
+    if (generation === epoch) await refresh();
+  }
   function confirm(title, description, action, accept = '确认') {
     if (!live() || busy()) return;
     confirming = action; $('forward-agent-confirm-title').textContent = title; $('forward-agent-confirm-description').textContent = description;
@@ -208,11 +213,11 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
   $('forward-agent-confirm-cancel').addEventListener('click', closeConfirm);
   confirmation.addEventListener('close', () => { if (!confirmation.open) confirming = null; });
   confirmation.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target !== $('forward-agent-confirm-accept')) { event.preventDefault(); closeConfirm(); } });
-  $('forward-agent-confirm-accept').addEventListener('click', async () => { const action = confirming; closeConfirm(); if (action && live()) { await action(); await refresh(); } });
+  $('forward-agent-confirm-accept').addEventListener('click', async () => { const action = confirming; closeConfirm(); if (action && live()) await action(); });
   $('forward-agent-rekey').addEventListener('click', () => {
     const agent = selected(); if (!agent || !canManage()) return;
     confirm('重新生成' + agent.name + '的 key', '旧 key 立即失效，该助手及其映射连接将断开；规则保留。其他助手不受影响。', async () => {
-      clearKey(); await mutate('rekey', { id: agent.id, revision: agent.keyRevision });
+      clearKey(); await mutateAndRefresh('rekey', { id: agent.id, revision: agent.keyRevision });
     }, '重新生成并断开');
   });
   $('forward-agent-key-refresh').addEventListener('click', () => { if (live() && !canManage() && !keyRequest) { clearKey(); void loadKey(); } });
@@ -409,11 +414,11 @@ export function createForwardAgentsUI({ api, allowed, canManage = () => true, vi
         heading.append(title, badge);
         const toggle = button('停用规则', async () => {
           const value = currentRule(rule.id); if (!value) return;
-          const operation = async () => { await mutate('rule', { agentId: selectedId, id: value.id, revision: value.revision, name: value.name, config: value.config, enabled: !value.enabled }); await refresh(); };
+          const operation = () => mutateAndRefresh('rule', { agentId: selectedId, id: value.id, revision: value.revision, name: value.name, config: value.config, enabled: !value.enabled });
           if (value.enabled) confirm('停用“' + value.name + '”', '关闭这一条规则及其现有连接，其他规则继续运行。', operation, '停用规则'); else await operation();
         });
         const remove = button('删除规则', () => {
-          const value = currentRule(rule.id); if (value) confirm('删除“' + value.name + '”', '删除这一条规则并关闭其现有连接，其他规则不受影响。', async () => { await mutate('rule/remove', { agentId: selectedId, id: value.id, revision: value.revision }); }, '删除规则');
+          const value = currentRule(rule.id); if (value) confirm('删除“' + value.name + '”', '删除这一条规则并关闭其现有连接，其他规则不受影响。', () => mutateAndRefresh('rule/remove', { agentId: selectedId, id: value.id, revision: value.revision }), '删除规则');
         });
         toggle.className = 'quiet'; remove.className = 'quiet forward-danger forward-rule-remove';
         const copyText = node('textarea', '', 'forward-copy-text'); copyText.hidden = true; copyText.readOnly = true; copyText.rows = 10; copyText.maxLength = FORWARD_PROMPT_LIMIT;
