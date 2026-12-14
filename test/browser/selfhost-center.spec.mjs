@@ -654,3 +654,24 @@ test('an overview with a duplicate node identity cannot replace the confirmed ro
     await expect(rows).toHaveCount(2);
   } finally { await h.close(); }
 });
+
+test('an unconfirmed revocation keeps the confirmation open for a read without repeating deletion', async ({ page }) => {
+  const h = await adminFixture(), node = await h.center.registry.createKey({ name: '节点', slug: 'local' });
+  let deletes = 0;
+  try {
+    await loginAdmin(page, h.origin);
+    await page.route('**/admin/api/keys/' + node.id, async route => {
+      deletes++;
+      const response = await route.fetch(), json = await response.json();
+      json.status = 'offline'; json.revokedAt = null;
+      await route.fulfill({ response, json });
+    });
+    await more(page, node.id, 'revoke');
+    await page.locator('#confirm-action').click();
+    await expect(page.locator('#confirm-dialog .reconcile')).toBeVisible({ timeout: 1800 });
+    await expect(page.locator('#confirm-action')).toBeDisabled();
+    await page.locator('#confirm-dialog .reconcile').click();
+    await expect(page.locator('#key-list .node-row')).toBeHidden();
+    expect(deletes).toBe(1);
+  } finally { await h.close(); }
+});

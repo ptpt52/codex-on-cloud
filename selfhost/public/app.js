@@ -17,7 +17,10 @@ function validResponse(path, method, value) {
   if (path === '/api/overview') return loginResponse(value) && Number.isSafeInteger(value.revision) && object(value.status) &&
     ['onlineNodes', 'connectingNodes', 'graceNodes', 'activeKeys', 'totalKeys'].every(key => Number.isSafeInteger(value.status[key]) && value.status[key] >= 0) && Array.isArray(value.keys) && value.keys.every(keyResponse);
   if (method === 'POST' && (path === '/api/keys' || /^\/api\/keys\/[a-f0-9]{32}\/reissue$/.test(path))) return keyResponse(value) && /^coc_[A-Za-z0-9_-]{43}$/.test(value.key);
-  if (/^\/api\/keys\/[a-f0-9]{32}$/.test(path)) return keyResponse(value);
+  if (/^\/api\/keys\/[a-f0-9]{32}$/.test(path)) {
+    return keyResponse(value) && path === '/api/keys/' + value.id &&
+      (method !== 'DELETE' || (value.status === 'revoked' && Number.isSafeInteger(value.revokedAt) && value.revokedAt > 0));
+  }
   return value.ok === true;
 }
 async function api(path, { method = 'GET', body, signal } = {}) {
@@ -258,7 +261,7 @@ $('edit-form').addEventListener('submit', event => {
   const expectedExpiry = Object.hasOwn(body, 'expiresAt') ? body.expiresAt : expiresAt;
   void mutate($('edit-dialog'), 'edit-error', async () => {
     const value = await api('/api/keys/' + id, { method: 'PATCH', body });
-    if (value.id !== id || value.slug !== slug || value.name !== body.name.trim() || value.expiresAt !== expectedExpiry) {
+    if (value.slug !== slug || value.name !== body.name.trim() || value.expiresAt !== expectedExpiry) {
       throw Error('修改响应与所选节点或有效期不符');
     }
   });
