@@ -42,20 +42,24 @@
     </header>
     <section id="desktop-card" class="desktop-card" aria-label="远程桌面">
       <aside id="workspace-sidebar" class="workspace-sidebar" aria-label="工作区侧栏" hidden>
-        <div id="sidebar-brand" class="sidebar-brand"></div>
-        <div id="sidebar-mode" class="sidebar-mode"></div>
-        <section class="sidebar-sessions" aria-label="工作区导航">
-          <div id="sidebar-title" class="sidebar-heading"></div>
-          <div id="sidebar-terminals" class="sidebar-terminals"></div>
-        </section>
-        <div id="sidebar-history" class="sidebar-history"></div>
-        <nav id="sidebar-actions" class="sidebar-actions" aria-label="工作区操作"></nav>
-        <div class="sidebar-account">
-          <div id="sidebar-status"></div>
-          <div id="sidebar-user"></div>
-          <div class="sidebar-account-actions"><button id="sidebar-top-layout" class="quiet" type="button" title="切换到顶部工具栏，偏好仅保存到当前浏览器">顶部布局</button><div id="sidebar-logout"></div></div>
+        <div class="sidebar-group">
+          <div id="sidebar-brand" class="sidebar-brand"></div>
+          <div id="sidebar-mode" class="sidebar-mode"></div>
+          <section class="sidebar-sessions" aria-label="工作区导航">
+            <div id="sidebar-title" class="sidebar-heading"></div>
+            <div id="sidebar-terminals" class="sidebar-terminals"></div>
+          </section>
         </div>
-        <div id="sidebar-footer" class="sidebar-footer"></div>
+        <div id="sidebar-history" class="sidebar-history"></div>
+        <div class="sidebar-group">
+          <nav id="sidebar-actions" class="sidebar-actions" aria-label="工作区操作"></nav>
+          <div class="sidebar-account">
+            <div id="sidebar-status"></div>
+            <div id="sidebar-user"></div>
+            <div class="sidebar-account-actions"><button id="sidebar-top-layout" class="quiet" type="button" title="切换到顶部工具栏，偏好仅保存到当前浏览器">顶部布局</button><div id="sidebar-logout"></div></div>
+          </div>
+          <div id="sidebar-footer" class="sidebar-footer"></div>
+        </div>
       </aside>
       <div class="desktop-toolbar">
         <div class="desktop-title">
