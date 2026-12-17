@@ -355,19 +355,19 @@
 .workspace-sidebar { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 16px 12px 10px; overflow: auto; overscroll-behavior: contain; background: var(--surface); }
 .sidebar-group { display: contents; }
 /* Trace the right edge, then the left side of the paging controls, then
-   the right edge again. Across each 14px gap the strokes overlap by 3px. */
+   the right edge again. Both sides extend 8px into the 14px gap so the 2px strokes align. */
 .terminal-mode .workspace-sidebar:has(> .sidebar-history:not(:empty)) {
   & > .sidebar-group { display: flex; flex-direction: column; gap: inherit; flex: none; }
   & > .sidebar-group:first-child { flex: 1 0 auto; }
   & > :is(.sidebar-group, .sidebar-history) { position: relative; }
   & > :is(.sidebar-group, .sidebar-history)::before {
     content: ""; position: absolute; pointer-events: none;
-    box-shadow: inset 0 0 0 3px var(--accent);
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
   & > .sidebar-group::before { inset: -8px -9px; border-radius: 0 11px 11px 0; clip-path: inset(0 0 0 8px); }
   & > .sidebar-group:first-child::before { top: -13px; }
   & > .sidebar-group:last-child::before { bottom: -7px; }
-  & > .sidebar-history::before { inset: -9px auto -9px -6px; width: 19px; border-radius: 11px 0 0 11px; clip-path: inset(0 6px 0 0); }
+  & > .sidebar-history::before { inset: -8px auto -8px -6px; width: 19px; border-radius: 11px 0 0 11px; clip-path: inset(0 6px 0 0); }
   & .sidebar-actions { border-top-color: transparent; }
 }
 .sidebar-brand .brand { gap: 9px; font-size: 15px; }
