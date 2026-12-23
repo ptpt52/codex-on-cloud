@@ -80,11 +80,13 @@ A manual hostname change does not update `secrets/credentials.txt`. If needed, e
 
 ## Automatic failover
 
-Standalone nodes and gateway members can opt into `failover`. The node starts QUIC (UDP) first. If the primary loopback `/ready` check stays unhealthy for 30 seconds, the node starts HTTP/2 (TCP) and keeps retrying QUIC. After 120 seconds of continuous QUIC readiness, HTTP/2 stops accepting new connections. Browsers or helpers may need to reconnect long-lived streams. Desktop and terminal tasks continue running.
+Cloudflare standalone nodes and gateway members default to `failover` on initial deployment and updates. Existing explicit protocol choices are preserved. Local and self-hosted deployments do not enable this feature. The node starts QUIC (UDP) first. If the primary loopback `/ready` check stays unhealthy for 30 seconds, the node starts HTTP/2 (TCP) and keeps retrying QUIC. After 120 seconds of continuous QUIC readiness, HTTP/2 stops accepting new connections. Browsers or helpers may need to reconnect long-lived streams. Desktop and terminal tasks continue running.
 
-The default `auto` still delegates protocol selection to cloudflared. The `quic` and `http2` settings still pin a single protocol. Only `failover` uses the separate `cloudflared-failover` build. It fixes the missing URL host when version 2026.10.0 forwards WebSockets to a private Unix socket over HTTP/2. The original Host, Origin and authentication checks stay in place.
+Explicitly selecting `auto` delegates protocol selection to cloudflared. The `quic` and `http2` settings still pin a single protocol. Only `failover` uses the separate `cloudflared-failover` build. It fixes the missing URL host when version 2026.10.0 forwards WebSockets to a private Unix socket over HTTP/2. The original Host, Origin and authentication checks stay in place.
 
-Run the following from the existing node repository as a regular user with Go, curl, tar, patch, flock and sha256sum available. The build downloads and verifies pinned source, runs socket tests using Go 1.26.8 (which Go can download automatically) and publishes a separate executable. Protocol changes require no installation or update.
+The first deployment builds the connector and later deployments reuse the verified build. Use `--install-deps` to install curl, tar, patch, flock and sha256sum. The build uses Go 1.26.8 from the host or its cache when available. Otherwise it downloads a temporary toolchain, checks the [official Go checksum](https://go.dev/dl/) and removes it after the build. Runtime switches require no downloads. Updates restart the tunnel and allow about 75 seconds for either protocol to become ready.
+
+To migrate a node with an explicit protocol choice, you can build and test the connector separately before changing the configuration.
 
 ```sh
 npm run build:tunnel

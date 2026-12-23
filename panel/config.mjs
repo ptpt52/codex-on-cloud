@@ -1,7 +1,7 @@
 import { readCenterCA } from './center-http.mjs';
 import { readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { environment, settings, tunnelOptions } from '../native/config.mjs';
+import { cloudflareNode, environment, settings, tunnelOptions } from '../native/config.mjs';
 import { rtcAddress, rtcInterfaces, rtcIPv6Address, stunURL } from './rtc-network.mjs';
 import { desktopEnvironment } from '../native/desktop-controls.mjs';
 import { terminalEnvironment } from '../native/deployment-mode.mjs';
@@ -64,7 +64,7 @@ export function readConfig(env = environment(), { readSecret = secret, nativeSet
     nodeId: env.NODE_ID || '', sharedEntry: env.SHARED_ENTRY === '1', gatewayNode, entryBasePath, selfhostNode, selfhostCaBundle,
     host: '127.0.0.1', port, origin: origin.origin,
     agentPort: native.agentPort, fileAgentPort: native.fileAgentPort, tunnelMetricsPort: native.tunnelMetricsPort,
-    tunnelFallbackMetricsPort: env.TUNNEL_PROTOCOL === 'failover' ? tunnelOptions({ ...native, env }).backupPort : undefined,
+    tunnelFallbackMetricsPort: cloudflareNode(env, native.root) ? tunnelOptions({ ...native, env }).backupPort : undefined,
     forwardPorts: forwardPorts(env.TCP_FORWARD_PORTS), forwardDownloadDir: join(native.root, 'data', 'forward-client'),
     secureCookies: origin.protocol === 'https:', hosts,
     dataDir: join(native.root, 'data', 'panel'),

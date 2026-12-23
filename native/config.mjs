@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
@@ -68,9 +68,16 @@ export function settings(env = environment()) {
   };
 }
 
+// A retained Cloudflare token alone must never activate a self-hosted or local node.
+export function cloudflareNode(env, directory = root) {
+  if (env.SELFHOST_NODE_CONFIG_FILE || !env.PUBLIC_ORIGIN?.startsWith('https://')) return false;
+  const info = lstatSync(join(directory, 'secrets', 'tunnel_token'), { throwIfNoEntry: false });
+  return Boolean(info?.isFile() && info.size > 0);
+}
+
 // Tunnel-specific validation must not stop an independent desktop host.
 export function tunnelOptions({ env, panelPort, agentPort, fileAgentPort, tunnelMetricsPort }) {
-  const protocol = env.TUNNEL_PROTOCOL || 'auto';
+  const protocol = env.TUNNEL_PROTOCOL || 'failover';
   const ipVersion = env.TUNNEL_EDGE_IP_VERSION || 'auto';
   if (!['auto', '4', '6'].includes(ipVersion)) throw Error('TUNNEL_EDGE_IP_VERSION 必须是 auto / 4 / 6');
   if (!['auto', 'quic', 'http2', 'failover'].includes(protocol)) throw Error('TUNNEL_PROTOCOL 必须是 auto / quic / http2 / failover');

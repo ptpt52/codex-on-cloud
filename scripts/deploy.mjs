@@ -189,11 +189,18 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
     if (panel.status !== 0) throw Error('面板模块加载失败，未启动或重启服务。请检查源码和依赖，必要时运行 npm run deploy -- --update-deps');
   };
   if (running && !values['update-deps']) await verifyDependencies();
+  let cloudflare = Boolean(values.domain);
+  if (!cloudflare && !existingEnv.SELFHOST_NODE_CONFIG_FILE && (values.origin || existingEnv.PUBLIC_ORIGIN)?.startsWith('https://')) {
+    try { cloudflare = Boolean((await boundedFile(join(root, 'secrets/tunnel_token'), 4096)).trim()); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const managed = cloudflare && (!existingEnv.TUNNEL_PROTOCOL || existingEnv.TUNNEL_PROTOCOL === 'failover');
   if (values['install-deps']) {
     if ((await call('apt-get', ['--version'], true)).status !== 0) throw new Error('--install-deps 仅支持有 apt-get 的 Ubuntu/Debian');
     await step('更新系统软件包索引', 'sudo', ['apt-get', 'update']);
-    await step('安装系统依赖', 'sudo', ['apt-get', 'install', '-y', '--no-install-recommends', '--no-upgrade', '--no-remove', ...(mode === 'terminal' ? ['tmux', 'python3', 'util-linux'] : packages), ...(values['build-forward'] ? ['git', 'ca-certificates'] : [])]);
+    await step('安装系统依赖', 'sudo', ['apt-get', 'install', '-y', '--no-install-recommends', '--no-upgrade', '--no-remove', ...(mode === 'terminal' ? ['tmux', 'python3', 'util-linux'] : packages), ...(managed ? ['curl', 'ca-certificates', 'patch', 'tar', 'coreutils'] : []), ...(values['build-forward'] ? ['git', 'ca-certificates'] : [])]);
   }
+  if (cloudflare) await step('准备固定版本 Cloudflare Tunnel', process.execPath, ['scripts/install-cloudflared.mjs']);
   if (values['update-deps']) await updateDependencies(root, stage => step('暂存并核对锁定的项目依赖', 'npm', ['ci', '--prefix', stage, ...dependencyFlags]), verifyDependencies);
   else if (!running) {
     await step('安装锁定的项目依赖', 'npm', ['ci', ...dependencyFlags]);
@@ -204,9 +211,6 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
   await native('install');
   const wsl = await configureWSL(false);
   if (values['enable-linger']) await step('启用开机自启（无需用户登录）', 'sudo', ['loginctl', 'enable-linger', username]);
-  if (values.domain) {
-    await step('安装固定版本 cloudflared', process.execPath, ['scripts/install-cloudflared.mjs']);
-  }
   const publication = values.domain ? await publicationFactory(values, { root, deploymentLease: lease, operationId }) : null;
   const target = values.domain ? { domain: values.domain.toLowerCase(), zone: values.zone.toLowerCase() } : null;
   const publish = async (label, action) => { log(label); lease.check(); return publication[action](target); };
@@ -227,7 +231,7 @@ async function deployUnderLease(values, { root = projectRoot, run = execute, hea
     try { tunnel = !env.SELFHOST_NODE_CONFIG_FILE && env.PUBLIC_ORIGIN?.startsWith('https://') && (await boundedFile(join(root, 'secrets', 'tunnel_token'), 4096)).trim().length > 0; }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (tunnel) {
-      if (!values.domain) await step('检查固定版本 cloudflared', process.execPath, ['scripts/install-cloudflared.mjs']);
+      if (!cloudflare) await step('检查固定版本 cloudflared', process.execPath, ['scripts/install-cloudflared.mjs']);
       await native('tunnel');
     }
     for (const service of [...selectedServices, ...(tunnel ? ['codex-cloud-tunnel.service'] : [])]) {

@@ -18,7 +18,7 @@ async function installer(t, { port = '36902', migration = false, flock = true, c
   await writeFile(join(bin, 'systemctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nif [ "$2" = is-active ]; then [ "$4" = codex-cloud-terminal.service ]; else exit 0; fi\n', { mode: 0o700 });
   const preserved = '# Managed migration for codex-on-cloud file helper\n[Service]\nExecStart=/preserved/migration\n';
   if (migration) await writeFile(join(service, 'codex-cloud-files.service'), preserved);
-  const run = () => promisify(execFile)(process.execPath, [join(root, 'scripts/native.mjs'), 'install'], {
+  const run = (command = 'install') => promisify(execFile)(process.execPath, [join(root, 'scripts/native.mjs'), command], {
     // Never let the installed units escape the fixture through the runner's XDG_CONFIG_HOME.
     env: { HOME: root, PATH: bin, ...(customConfig ? { XDG_CONFIG_HOME: configHome } : {}),
       DEPLOY_MODE: 'terminal', AGENT_PORT: '36902', FILE_AGENT_PORT: port, RUNTIME_DIR: join(root, 'run'), WORKSPACE_DIR: join(root, 'workspaces'), TUNNEL_DNS_SERVERS: '' },
@@ -26,6 +26,21 @@ async function installer(t, { port = '36902', migration = false, flock = true, c
   });
   return { root, service, preserved, run };
 }
+
+test('tunnel startup skips a self-hosted node with an old token and reloads an explicit protocol on Cloudflare', async t => {
+  const h = await installer(t);
+  const file = join(h.root, '.env'), calls = join(h.root, 'calls');
+  const settings = 'PUBLIC_ORIGIN=https://entry.example.test\nTUNNEL_PROTOCOL=quic\n';
+  await writeFile(join(h.root, 'secrets/tunnel_token'), 'fixture');
+  await writeFile(join(h.root, 'bin/cloudflared'), '#!/bin/sh\nexit 42\n', { mode: 0o700 });
+  await writeFile(file, settings + 'SELFHOST_NODE_CONFIG_FILE=./data/selfhost.json\n');
+  await assert.rejects(h.run('tunnel'), /自建中心/);
+  await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  await promisify(execFile)(process.execPath, [join(h.root, 'native/tunnel.mjs')], { env: { HOME: h.root, PATH: join(h.root, 'bin') }, timeout: 5000 });
+  await writeFile(file, settings);
+  await h.run('tunnel');
+  assert.equal(await readFile(calls, 'utf8'), '--user enable codex-cloud-tunnel.service\n--user restart codex-cloud-tunnel.service\n');
+});
 
 test('installer refuses a legacy host port collision before creating any service or stopping a task', async t => {
   const h = await installer(t);

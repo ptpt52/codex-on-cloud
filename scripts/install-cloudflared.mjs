@@ -6,7 +6,8 @@ import { Transform } from 'node:stream';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { root } from '../native/config.mjs';
+import { root, maintenanceSettings, tunnelOptions } from '../native/config.mjs';
+import { failoverBinary } from '../native/tunnel-failover.mjs';
 import { acquireFileLock } from '../native/file-lock.mjs';
 
 const version = '2026.10.0';
@@ -80,6 +81,17 @@ export async function installCloudflared({ directory, request = fetch } = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const installed = await installCloudflared({ directory: join(root, 'data', 'host-tools', 'usr', 'bin') });
-  console.log(installed ? '已安装到项目私有目录。Tunnel 尚未启动。' : `cloudflared ${version} 已安装并通过校验。`);
+  const directory = join(root, 'data', 'host-tools', 'usr', 'bin');
+  if (tunnelOptions(maintenanceSettings()).protocol === 'failover') {
+    if (!await boundedInfo(join(directory, 'cloudflared-failover'))) {
+      console.log('首次准备 Cloudflare 自动容灾，构建固定版本 2026.10.0，使用 Go 1.26.8。');
+      const build = spawnSync('bash', [join(root, 'scripts', 'build-tunnel.sh')], { cwd: root, stdio: 'inherit', timeout: 900000 });
+      if (build.status !== 0) throw Error('容灾版构建失败。请检查网络及本机构建工具后重试 npm run build:tunnel');
+    }
+    failoverBinary(root);
+    console.log('容灾版 cloudflared 已就绪。');
+  } else {
+    const installed = await installCloudflared({ directory });
+    console.log(installed ? '已安装到项目私有目录。Tunnel 尚未启动。' : `cloudflared ${version} 已安装并通过校验。`);
+  }
 }

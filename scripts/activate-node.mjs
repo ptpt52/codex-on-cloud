@@ -4,7 +4,7 @@ import { resolve, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import http from 'node:http';
-import { root, maintenanceSettings } from '../native/config.mjs';
+import { root, maintenanceSettings, tunnelOptions } from '../native/config.mjs';
 import { cloudflareAPI, cloudflareTokenFile } from './cloudflare-client.mjs';
 import { createNodeActivation, readActivationProfile } from './node-activation.mjs';
 import { readGatewayConnection } from '../native/gateway-config.mjs';
@@ -54,7 +54,7 @@ export async function activateCommand(args) {
   const run = async (lease, args) => { const result = await lease.runTerminal('systemctl', ['--user', ...args], { cwd: root, timeout: 60000 }); if (result.status !== 0) throw Error('本机服务更新失败，未切换DNS'); };
   const activation = createNodeActivation({ root, api, socketPath: config.tunnelSocket,
     services: async ({ panelChanged, tunnelChanged, profile, lease }) => {
-      const installed = await lease.runTerminal(process.execPath, [join(root, 'scripts/install-cloudflared.mjs')], { cwd: root, timeout: 360000 });
+      const installed = await lease.runTerminal(process.execPath, [join(root, 'scripts/install-cloudflared.mjs')], { cwd: root, timeout: 960000 });
       if (installed.status !== 0) throw Error('固定版本cloudflared未就绪，未切换DNS');
       if (await loadedNode(config.tunnelSocket, profile.domain) !== profile.nodeId) {
         if (!panelChanged) throw Error('运行中的面板未加载节点身份；请先更新面板后台，未切换DNS');
@@ -67,10 +67,11 @@ export async function activateCommand(args) {
       await run(lease, [active && tunnelChanged ? 'restart' : 'start', 'codex-cloud-tunnel.service']);
     },
     connected: async profile => {
-      for (let n = 0; n < 12; n++) {
+      const attempts = tunnelOptions(config).protocol === 'failover' ? 75 : 12;
+      for (let n = 0; n < attempts; n++) {
         const tunnel = await api('/accounts/' + profile.accountId + '/cfd_tunnel/' + profile.tunnelId);
         if (tunnel.status === 'healthy') return;
-        if (n < 11) await pause(1000);
+        if (n + 1 < attempts) await pause(1000);
       }
       throw Error('本节点Tunnel尚未健康连接Cloudflare，未切换DNS');
     },

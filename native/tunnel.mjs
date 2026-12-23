@@ -6,6 +6,9 @@ import { failoverBinary, superviseTunnel, tunnelReady } from './tunnel-failover.
 import { settings, tunnelOptions } from './config.mjs';
 
 const config = settings();
+// A previously enabled Cloudflare unit may still start after a node changes
+// entry type. Leave it inactive without triggering Restart=on-failure.
+if (config.env.SELFHOST_NODE_CONFIG_FILE) process.exit(0);
 if (!config.env.PUBLIC_ORIGIN?.startsWith('https://')) throw new Error('Tunnel 需要配置实际的 HTTPS PUBLIC_ORIGIN');
 const tokenFile = join(config.root, 'secrets', 'tunnel_token');
 if (!(await readFile(tokenFile, 'utf8')).trim()) throw new Error('Tunnel token 未配置');

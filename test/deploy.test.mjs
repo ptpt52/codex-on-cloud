@@ -452,3 +452,31 @@ test('default deployment readiness uses the persisted origin and helper port des
   });
   assert.deepEqual(requests.sort(),['/health','/readyz']);
 });
+
+test('Cloudflare updates prepare automatic failover before touching services and respect protocol pins', async t => {
+  for (const protocol of ['', 'quic', 'auto', 'http2', 'failover']) {
+    const h = await harness(t);
+    await mkdir(join(h.root, 'secrets'));
+    await writeFile(join(h.root, 'secrets/tunnel_token'), 'fixture');
+    const env = 'PUBLIC_ORIGIN=https://entry.example.test\n' + (protocol ? 'TUNNEL_PROTOCOL=' + protocol + '\n' : '');
+    await writeFile(join(h.root, '.env'), env);
+    await deploy(options(['--install-deps']), h.context);
+    const setup = h.calls.findIndex(c => c.args.includes('scripts/install-cloudflared.mjs'));
+    const start = h.calls.findIndex(c => c.args.includes('scripts/native.mjs'));
+    assert.ok(setup >= 0 && setup < start);
+    assert.equal(h.calls.filter(c => c.args.includes('scripts/install-cloudflared.mjs')).length, 1);
+    assert.equal(h.calls.some(c => c.command === 'sudo' && c.args.includes('patch')), !protocol || protocol === 'failover');
+    assert.equal(await readFile(join(h.root, '.env'), 'utf8'), env);
+  }
+});
+
+test('a missing Cloudflare build leaves active services intact and check mode performs no install', async t => {
+  const h = await harness(t, { active: ['codex-cloud-panel.service'], failure: 'scripts/install-cloudflared.mjs' });
+  await mkdir(join(h.root, 'secrets'));
+  await writeFile(join(h.root, 'secrets/tunnel_token'), 'fixture');
+  await writeFile(join(h.root, '.env'), 'PUBLIC_ORIGIN=https://entry.example.test\n');
+  await deploy(options(['--check']), h.context);
+  assert.ok(!h.calls.some(c => c.args.includes('scripts/install-cloudflared.mjs')));
+  await assert.rejects(deploy({}, h.context), /Cloudflare Tunnel/);
+  assert.ok(!h.calls.some(c => c.args.includes('start') || c.args.includes('restart') || c.args.includes('scripts/setup.mjs')));
+});

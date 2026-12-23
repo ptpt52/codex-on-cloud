@@ -80,11 +80,13 @@ npm run native:tunnel
 
 ## 自动容灾
 
-单节点和网关成员都可以选择 `failover`。它优先使用 QUIC（UDP）。主通道的回环 `/ready` 连续 30 秒未就绪时，节点再启动 HTTP/2（TCP），同时保留 QUIC 重连。QUIC 连续就绪 120 秒后，HTTP/2 停止接受新连接。旧的长连接可能需要浏览器或助手重连。桌面和终端任务继续运行。
+Cloudflare 单节点和网关成员首次部署及更新默认启用 `failover`。部署会保留已有的显式协议选择。本机和自建中心部署不启用此功能。它优先使用 QUIC（UDP）。主通道的回环 `/ready` 连续 30 秒未就绪时，节点再启动 HTTP/2（TCP），同时保留 QUIC 重连。QUIC 连续就绪 120 秒后，HTTP/2 停止接受新连接。旧的长连接可能需要浏览器或助手重连。桌面和终端任务继续运行。
 
-原有 `auto` 仍由 cloudflared 选择协议，`quic` 和 `http2` 仍固定协议。仅 `failover` 使用独立构建的 `cloudflared-failover`。它在固定版本 2026.10.0 上修复 HTTP/2 转发 WebSocket 到私有 Unix 套接字时 URL 缺少主机名的问题。原始 Host、Origin 和认证检查保持不变。
+显式指定 `auto` 时由 cloudflared 选择协议，`quic` 和 `http2` 仍固定协议。仅 `failover` 使用独立构建的 `cloudflared-failover`。它在固定版本 2026.10.0 上修复 HTTP/2 转发 WebSocket 到私有 Unix 套接字时 URL 缺少主机名的问题。原始 Host、Origin 和认证检查保持不变。
 
-在已有节点的仓库根目录使用普通用户执行。先准备 Go、curl、tar、patch、flock 和 sha256sum。构建命令会下载并校验固定源码，使用 Go 1.26.8（可由 Go 自动下载）运行套接字测试后单独发布。切换协议时不会安装依赖或更新程序。
+首次部署自动构建，后续部署直接复用已校验的版本。需要 curl、tar、patch、flock 和 sha256sum，可在部署时加 `--install-deps`。构建使用 Go 1.26.8，优先复用本机版本或缓存，否则临时下载并核对 [Go 官方校验值](https://go.dev/dl/)，构建结束后清理。运行时切换协议不会下载程序。更新会重启隧道并等待主、备任一通道就绪，最多约 75 秒。
+
+已有明确协议的节点改用容灾模式时，可先单独构建并测试，再修改配置。
 
 ```sh
 npm run build:tunnel

@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
-import { settings, tunnelOptions } from '../native/config.mjs';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { cloudflareNode, settings, tunnelOptions } from '../native/config.mjs';
 import { failoverBinary, superviseTunnel, tunnelReady } from '../native/tunnel-failover.mjs';
 
 function harness(t) {
@@ -115,9 +118,10 @@ test('only bounded positive readiness responses count, without following redirec
   assert.equal(unexpected, 0);
 });
 
-test('explicit failover reserves a distinct loopback port and requires the separate connector', () => {
+test('default failover reserves a distinct loopback port and requires the separate connector', () => {
   const options = env => tunnelOptions(settings(env));
-  assert.equal(options({}).protocol, 'auto');
+  assert.equal(options({}).protocol, 'failover');
+  for (const protocol of ['auto', 'quic', 'http2']) assert.equal(options({ TUNNEL_PROTOCOL: protocol }).protocol, protocol);
   assert.equal(options({ TUNNEL_PROTOCOL: 'quic' }).backupPort, undefined);
   const env = { TUNNEL_PROTOCOL: 'failover' };
   assert.equal(options(env).backupPort, 36905);
@@ -125,4 +129,16 @@ test('explicit failover reserves a distinct loopback port and requires the separ
     assert.throws(() => options({ ...env, TUNNEL_FALLBACK_METRICS_PORT: port }), /Tunnel|METRICS/);
   }
   assert.throws(() => failoverBinary('/does/not/exist'), /build:tunnel/);
+});
+
+test('only a configured Cloudflare node enables the backup port by default', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tunnel-default-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { PUBLIC_ORIGIN: 'https://example.test' };
+  assert.equal(cloudflareNode(env, root), false);
+  await mkdir(join(root, 'secrets'));
+  await writeFile(join(root, 'secrets/tunnel_token'), 'fixture');
+  assert.equal(cloudflareNode(env, root), true);
+  assert.equal(cloudflareNode({ ...env, SELFHOST_NODE_CONFIG_FILE: './selfhost' }, root), false);
+  assert.equal(cloudflareNode({ PUBLIC_ORIGIN: 'http://localhost:36080' }, root), false);
 });
