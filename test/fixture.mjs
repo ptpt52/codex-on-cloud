@@ -37,8 +37,8 @@ export async function fixture({ mode = 'desktop', hostHealth, maxTerminals = 4, 
   const screenGeometry = { width: rfbSize?.width ?? 1600, height: rfbSize?.height ?? 1600 };
   const managementStats = { saves: 0, restarts: 0, resumes: 0, fontChanges: 0, maximizes: 0, restores: 0, viewportResizes: 0, folderOpens: 0 };
   const tunnel = { tunnelID: 'private-tunnel-id', connectorID: 'private-connector-id', connections: [
-    { isConnected: true, edgeAddress: '2001:db8::1' }, { isConnected: true, edgeAddress: '2001:db8::2' },
-    { isConnected: true, edgeAddress: '192.0.2.1' }, { isConnected: false, edgeAddress: '192.0.2.2' },
+    { isConnected: true, protocol: 1, edgeAddress: '2001:db8::1' }, { isConnected: true, protocol: 1, edgeAddress: '2001:db8::2' },
+    { isConnected: true, protocol: 1, edgeAddress: '192.0.2.1' }, { isConnected: false, edgeAddress: '192.0.2.2' },
   ] };
   const upstream = http.createServer(async (req, res) => {
     received.push({ method: req.method, url: req.url, headers: req.headers });

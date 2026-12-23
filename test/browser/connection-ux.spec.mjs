@@ -223,3 +223,45 @@ test('a new login cannot display diagnostics collected in the previous session',
     await expect(files).toContainText('接口正常');
   } finally { release(); await app.close(); }
 });
+
+test('server uplink is independent of the browser path and clears stale failover data', async ({ page }) => {
+  const app = await fixture({ rfb: true });
+  try {
+    await open(page, app);
+    const uplink = page.locator('#diag-uplink'), failover = page.locator('#diag-failover');
+    await expect(uplink).toHaveText('Cloudflare · QUIC（UDP）');
+    await expect(failover).toBeHidden();
+    await page.setViewportSize({ width: 320, height: 720 });
+    let tunnel, selfhost = false;
+    await page.route('**/api/diagnostics', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), tunnel, selfhost } });
+    });
+    async function refresh(value) {
+      tunnel = { available: true, connections: 4, ipv4: 4, ipv6: 0, checkedAt: Date.now(), failover: true, ...value };
+      await page.locator('#refresh-connection').click();
+    }
+    await refresh({ quic: 0, http2: 4 });
+    await expect(uplink).toHaveText('Cloudflare · HTTP/2（TCP）');
+    await expect(failover).toContainText('备用通道接管');
+    await refresh({ quic: 2, http2: 2 });
+    await expect(uplink).toHaveText('QUIC（UDP）× 2 · HTTP/2（TCP）× 2');
+    await expect(failover).toContainText('双通道在线');
+    expect(await page.locator('#connection-dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await refresh({ quic: 4, http2: 0 });
+    await expect(failover).toContainText('QUIC 主通道');
+    await refresh({ connections: 0, ipv4: 0, quic: 0, http2: 0 });
+    await expect(failover).toContainText('等待重连');
+    await refresh({});
+    await expect(uplink).toContainText('协议未知');
+    await expect(failover).toBeHidden();
+    await refresh({ available: false });
+    await expect(uplink).toHaveText('状态未知');
+    selfhost = true;
+    await refresh({ available: false });
+    await expect(uplink).toHaveText('自建中心 · frp');
+    await expect(failover).toBeHidden();
+    await expect(page.locator('#diag-transport')).toContainText('中转');
+    expect(app.inputCalls).toEqual([]);
+  } finally { await app.close(); }
+});

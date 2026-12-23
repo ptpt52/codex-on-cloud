@@ -812,6 +812,24 @@ function stopDiagnostics() {
   diagnosticsController = null;
   $('refresh-connection').disabled = false; $('refresh-connection').textContent = '刷新状态';
 }
+function renderServerLink(tunnel, selfhost, pending = false) {
+  let label = pending ? '等待检测' : '状态未知', detail = '';
+  if (selfhost === true) label = '自建中心 · frp';
+  else if (tunnel?.available) {
+    const { connections, quic, http2 } = tunnel;
+    const valid = [quic, http2].every(n => Number.isSafeInteger(n) && n >= 0) && quic + http2 === connections;
+    if (!connections) label = 'Cloudflare · 未连接';
+    else if (!valid) label = 'Cloudflare · 协议未知';
+    else if (quic && http2) label = `QUIC（UDP）× ${quic} · HTTP/2（TCP）× ${http2}`;
+    else label = quic ? 'Cloudflare · QUIC（UDP）' : 'Cloudflare · HTTP/2（TCP）';
+    if (tunnel.failover === true && valid) {
+      detail = '自动容灾 · ' + (!connections ? '等待重连' : !http2 ? 'QUIC 主通道' : quic ? '双通道在线' : '备用通道接管');
+    }
+  }
+  $('diag-uplink').textContent = label;
+  $('diag-failover').textContent = detail;
+  $('diag-failover').hidden = !detail;
+}
 async function loadDiagnostics() {
   if (!$('connection-dialog').open || !loggedIn || accessExpired || diagnosticsController) return;
   const controller = new AbortController();
@@ -820,7 +838,7 @@ async function loadDiagnostics() {
   const timeout = setTimeout(() => controller.abort(new Error('诊断响应超时，请稍后重试')), 6000);
   clearTimeout(diagnosticsTimer);
   try {
-    const { tunnel, services, files } = await api('/api/diagnostics', { signal: controller.signal });
+    const { tunnel, services, files, selfhost } = await api('/api/diagnostics', { signal: controller.signal });
     if (diagnosticsController !== controller || !$('connection-dialog').open) return;
     controller.signal.throwIfAborted();
     const count = value => Number.isSafeInteger(value) && value >= 0;
@@ -830,6 +848,7 @@ async function loadDiagnostics() {
         (services.available && !['panel', 'manager', terminalOnly ? 'terminal' : 'actions'].every(key => typeof services[key]?.state === 'string'))) {
       throw Error('诊断响应不完整，请刷新状态重试。');
     }
+    renderServerLink(tunnel, selfhost);
     $('diag-tunnel').textContent = tunnel?.available ? tunnel.connections > 0 ? `已连接 · ${tunnel.connections} 条连接` : '未建立连接' : '诊断不可用';
     $('diag-families').textContent = tunnel?.available ? `${tunnel.ipv6} / ${tunnel.ipv4}` : '—';
     $('diag-recovery').textContent = !services?.available ? '状态未知' : services.panel.limited ? '自动恢复已停止，需要检查服务' : services.panel.state !== 'active' ? '服务未就绪' : services.panel.restarts ? `已自动恢复 · ${services.panel.restarts} 次` : '正常运行';
@@ -839,9 +858,10 @@ async function loadDiagnostics() {
     const fileState = !fileService ? '服务状态未知' : fileService.limited ? '自动恢复已停止' : fileService.state === 'missing' ? '服务未安装' : fileService.state === 'active' ? '服务运行中' : fileService.state === 'failed' ? '服务失败' : '服务未就绪';
     $('diag-files').textContent = `${fileState} · ${files?.ready === true ? '接口正常' : files?.ready === false ? '接口未就绪' : '接口状态未知'}`;
     $('diag-note').textContent = tunnel?.available ? `更新于 ${new Date(tunnel.checkedAt).toLocaleTimeString()}；仅统计当前活动边缘连接。` : 'Tunnel 未启动、未配置或诊断接口暂不可用；这不表示桌面任务已停止。';
-    $('connection-refresh-state').textContent = `节点状态更新于 ${new Date().toLocaleTimeString()} · 每 5 秒自动更新`;
+    $('connection-refresh-state').textContent = `节点状态更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })} · 每 5 秒刷新`;
   } catch (error) {
     if (diagnosticsController === controller && loggedIn) {
+      renderServerLink();
       $('diag-tunnel').textContent = '状态未知';
       $('diag-families').textContent = '—';
       $('diag-recovery').textContent = $('diag-services').textContent = $('diag-files').textContent = '状态未知';
@@ -1869,6 +1889,7 @@ function openConnectionStatus() {
   $('direct-browser-ip').value = directHints.value.browser;
   $('import-direct-hints').hidden = !directHints.legacy;
   $('direct-hints-status').textContent = directHints.persisted ? '' : '浏览器未能保存地址提示；当前页面仍可使用。';
+  renderServerLink(null, false, true);
   $('connection-dialog').showModal();
   renderConnection();
   void loadDiagnostics();

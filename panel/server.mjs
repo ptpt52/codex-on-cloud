@@ -103,7 +103,7 @@ export async function createPanel(config) {
   const scopedNode = (req, url) => !config.sharedEntry || (req.headers['x-codex-node'] || url.searchParams.get('node')) === config.nodeId;
   const access = await createAccessControl(config);
   const auth = await createAuth(config, { validSession: session => session.role !== 'temporary' || access.temporaryValid(session) });
-  const tunnelDiagnostics = createTunnelDiagnostics(config.tunnelDiagnosticsUrl);
+  const tunnelDiagnostics = createTunnelDiagnostics(config.tunnelDiagnosticsUrl, config.tunnelFallbackMetricsPort);
   const serviceDiagnostics = config.serviceDiagnostics || createServiceDiagnostics(undefined, config.mode);
   const failures = new Map();
   const unlockFailures = new Map();
@@ -418,7 +418,7 @@ export async function createPanel(config) {
       requireSession(req);
       const [tunnel, services, filesReady] = await Promise.all([tunnelDiagnostics(), serviceDiagnostics(), fileHealth()]);
       requireSession(req);
-      return reply(res, 200, { tunnel, services, files: { ready: filesReady } });
+      return reply(res, 200, { tunnel, services, files: { ready: filesReady }, selfhost: Boolean(config.selfhostNode) });
     }
     if (path === '/api/backend-version' && req.method === 'GET') {
       if (requireSession(req).role === 'temporary') throw new HttpError(403, '此操作需要管理员账号');
