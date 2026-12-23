@@ -31,7 +31,7 @@ export function forwardTargetHost(value = '127.0.0.1') {
 }
 
 export function normalizeForwardRule(config, body, policy = true) {
-  const blockedPort = port => [config.port, config.agentPort, config.fileAgentPort, config.tunnelMetricsPort].includes(port);
+  const blockedPort = port => [config.port, config.agentPort, config.fileAgentPort, config.tunnelMetricsPort, config.tunnelFallbackMetricsPort].includes(port);
   const allPorts = () => (config.forwardPorts ?? '*') === '*';
   const ports = () => config.forwardPorts || [];
   let hints;

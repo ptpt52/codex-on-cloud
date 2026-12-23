@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process';
 import { access, mkdir, writeFile, readFile, chmod } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
-import { maintenanceSettings } from '../native/config.mjs';
+import { failoverBinary } from '../native/tunnel-failover.mjs';
+import { maintenanceSettings, tunnelOptions } from '../native/config.mjs';
 import { serviceUnits, userServiceDirectory } from '../native/service-units.mjs';
 import { deploymentMode, modeServices } from '../native/deployment-mode.mjs';
 import { parseArgs } from 'node:util';
@@ -56,6 +57,7 @@ function updateTerminalMouseDefault() {
   if (updated.status !== 0) throw Error('纯终端鼠标默认值未能更新');
 }
 async function doctor() {
+  if (tunnelOptions(config).protocol === 'failover') failoverBinary(config.root);
   const missing = [];
   for (const [name, pkg] of dependencies) {
     const binary = await executable(name);
@@ -133,7 +135,8 @@ try {
     if (!config.env.PUBLIC_ORIGIN?.startsWith('https://')) throw new Error('请先将 .env 的 PUBLIC_ORIGIN 配为实际 HTTPS 域名，并重启 panel 服务');
     const token = (await readFile(join(config.root, 'secrets', 'tunnel_token'), 'utf8')).trim();
     if (!token) throw new Error('请先在 secrets/tunnel_token 中填写 Tunnel token，并按 docs/cloudflare.md 配置域名与 Access');
-    if (!await executable('cloudflared')) throw new Error('缺少 cloudflared；请按 docs/cloudflare.md 安装');
+    if (tunnelOptions(config).protocol === 'failover') failoverBinary(config.root);
+    else if (!await executable('cloudflared')) throw new Error('缺少 cloudflared；请按 docs/cloudflare.md 安装');
     systemctl(['enable', '--now', 'codex-cloud-tunnel.service']);
   } else throw new Error('命令必须是 doctor / install / start / status / stop / tunnel');
 } catch (error) {

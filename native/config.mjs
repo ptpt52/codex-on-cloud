@@ -13,7 +13,7 @@ const maintenanceKeys = [
   'PUBLIC_ORIGIN', 'ALLOWED_HOSTS', 'ADMIN_USER', 'ADMIN_PASSWORD_FILE', 'AGENT_SECRET_FILE',
   'NODE_ID', 'SHARED_ENTRY', 'ENTRY_BASE_PATH', 'SELFHOST_NODE_CONFIG_FILE', 'SELFHOST_CA_FILE',
   'WEBRTC_ENABLED', 'WEBRTC_LAN_ADDRESS', 'WEBRTC_IPV6', 'WEBRTC_IPV6_ADDRESS', 'WEBRTC_STUN_URL',
-  'TCP_FORWARD_PORTS', 'TUNNEL_DNS_SERVERS', 'TUNNEL_EDGE_IP_VERSION', 'TUNNEL_PROTOCOL',
+  'TCP_FORWARD_PORTS', 'TUNNEL_DNS_SERVERS', 'TUNNEL_EDGE_IP_VERSION', 'TUNNEL_PROTOCOL', 'TUNNEL_FALLBACK_METRICS_PORT',
 ];
 export function environment(overrides = process.env) {
   let file = {};
@@ -66,4 +66,20 @@ export function settings(env = environment()) {
     managerSocket: join(runtime, 'manager.sock'), desktopActionsSocket: join(runtime, 'actions.sock'), preferencesFile, preferences, defaultPreferences,
     size, env,
   };
+}
+
+// Tunnel-specific validation must not stop an independent desktop host.
+export function tunnelOptions({ env, panelPort, agentPort, fileAgentPort, tunnelMetricsPort }) {
+  const protocol = env.TUNNEL_PROTOCOL || 'auto';
+  const ipVersion = env.TUNNEL_EDGE_IP_VERSION || 'auto';
+  if (!['auto', '4', '6'].includes(ipVersion)) throw Error('TUNNEL_EDGE_IP_VERSION 必须是 auto / 4 / 6');
+  if (!['auto', 'quic', 'http2', 'failover'].includes(protocol)) throw Error('TUNNEL_PROTOCOL 必须是 auto / quic / http2 / failover');
+  if (protocol !== 'failover') return { protocol, ipVersion };
+  const backupPort = Number(env.TUNNEL_FALLBACK_METRICS_PORT || 36905);
+  if (!Number.isInteger(backupPort) || backupPort < 1024 || backupPort > 65535) throw Error('TUNNEL_FALLBACK_METRICS_PORT 无效');
+  const reserved = [panelPort, Number(env.PORT), agentPort, fileAgentPort];
+  if (tunnelMetricsPort === backupPort || reserved.includes(tunnelMetricsPort) || reserved.includes(backupPort)) {
+    throw Error('两个 Tunnel 诊断端口必须互不相同，且不能与面板或 helper 共用');
+  }
+  return { protocol, ipVersion, backupPort };
 }
