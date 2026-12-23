@@ -75,4 +75,6 @@ The input panel shows draft-save status. You can copy the current draft or expor
 
 **Connection status** shows the path used by each feature and the readiness of the host and file service. [Network diagnostics and fallback](lan.en.md)
 
+**Server uplink** shows the active protocol between the node and Cloudflare separately from the browser's display channel. With [automatic failover](cloudflare.en.md#automatic-failover), a direct WebRTC session can continue while HTTP/2 takes over. When both protocols are online, the numbers count active connections per protocol. Self-hosted nodes show frp. Unavailable diagnostics leave the protocol unconfirmed.
+
 [Documentation](README.en.md) · [Deployment options](deployment.en.md) · [Operations and troubleshooting](operations.en.md)

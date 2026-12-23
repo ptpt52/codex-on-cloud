@@ -28,6 +28,8 @@ On nodes configured to use a signed Windows release, it checks the published man
 
 ### Cloudflare relay check
 
+For [automatic failover](cloudflare.en.md#automatic-failover), check the active protocol under **Connection status → Server uplink**. Verify WebSocket upgrades and two-way interaction after login when the backup takes over. If UDP remains unreliable and stock HTTP/2 reports the Host error below, follow that guide to build the failover connector.
+
 For standalone Tunnels and Cloudflare gateway nodes, `relay-upgrade` sends one anonymous WebSocket upgrade request to `/session/connect` at the active entry. It expects HTTP 401 and checks the node identity. It sends no credentials and never claims a viewer. If the check fails, verification skips the subsequent login. A pass confirms that the upgrade reached the authentication boundary. Verify bidirectional traffic after login in a browser.
 
 If `/readyz` succeeds but `relay-upgrade` returns 502, check the Tunnel logs for the same time. If the Tunnel uses a private Unix socket and HTTP/2 and reports `http: no Host in request URL`, first confirm that outbound UDP for Cloudflare Tunnel is allowed. Record the previous value, set `TUNNEL_PROTOCOL=quic` in the node's local `.env`, then run the commands below. Restarting the tunnel briefly interrupts public connections while tasks keep running.

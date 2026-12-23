@@ -47,9 +47,10 @@ Service names such as panel, manager, terminal, desktop, actions and tunnel belo
 | `WEBRTC_STUN_URL` | Ordinary nodes default to `stun:stun.cloudflare.com:3478`. An unconfigured self-hosted node uses its center on 3478. An empty value disables this discovery. | Restart panel. Browsers, nodes and helpers use it for IPv4 NAT traversal independently of the IPv6 setting. |
 | `TCP_FORWARD_PORTS` | `*`, up to 16 comma-separated ports, or empty to disable | Restart panel. Management ports are always excluded. |
 | `TUNNEL_EDGE_IP_VERSION` | `auto`, `4` or `6` | Restart tunnel. Controls the connection to the Cloudflare edge. |
-| `TUNNEL_PROTOCOL` | `auto`, `quic` or `http2` | Restart tunnel. |
+| `TUNNEL_PROTOCOL` | `auto` (default), `quic`, `http2` or [`failover`](cloudflare.en.md#automatic-failover) | Restart tunnel. Also restart panel when entering or leaving failover mode. |
 | `TUNNEL_DNS_SERVERS` | Empty, up to 3 comma-separated DNS server IPs | Restart tunnel. Requires working user and mount namespaces. Only tunnel DNS is overridden. |
 | `TUNNEL_METRICS_PORT` | 36903, range 1024–65535 | Restart tunnel and panel. Diagnostics stay on loopback. |
+| `TUNNEL_FALLBACK_METRICS_PORT` | 36905, range 1024–65535, only for `failover` | Restart tunnel and panel. Backup diagnostics stay on loopback. Both diagnostic ports are excluded from forwarding. |
 | `DISPLAY_NUMBER` | 93, range 10–199, desktop only | Virtual display number. Schedule maintenance for desktop, actions, manager and panel. |
 | `DESKTOP_SIZE` | `1600x3200`, dimensions 320–4096 each, desktop only | Initial size. Saved desktop settings take priority. Use server display settings for routine changes. |
 

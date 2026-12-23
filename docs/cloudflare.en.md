@@ -78,6 +78,36 @@ The panel and helper listen on loopback. The tunnel uses the private socket. Use
 
 A manual hostname change does not update `secrets/credentials.txt`. If needed, edit just the workstation address line and keep the username and password. The live entry comes from `.env` and the tunnel configuration. Build helpers against the final HTTPS entry, complete the checks below and run `npm run verify:deployment`.
 
+## Automatic failover
+
+Standalone nodes and gateway members can opt into `failover`. The node starts QUIC (UDP) first. If the primary loopback `/ready` check stays unhealthy for 30 seconds, the node starts HTTP/2 (TCP) and keeps retrying QUIC. After 120 seconds of continuous QUIC readiness, HTTP/2 stops accepting new connections. Browsers or helpers may need to reconnect long-lived streams. Desktop and terminal tasks continue running.
+
+The default `auto` still delegates protocol selection to cloudflared. The `quic` and `http2` settings still pin a single protocol. Only `failover` uses the separate `cloudflared-failover` build. It fixes the missing URL host when version 2026.10.0 forwards WebSockets to a private Unix socket over HTTP/2. The original Host, Origin and authentication checks stay in place.
+
+Run the following from the existing node repository as a regular user with Go, curl, tar, patch, flock and sha256sum available. The build downloads and verifies pinned source, runs socket tests using Go 1.26.8 (which Go can download automatically) and publishes a separate executable. Protocol changes require no installation or update.
+
+```sh
+npm run build:tunnel
+```
+
+Record the previous local `.env` values and check for temporary systemd protocol overrides. Keep the entry, credentials and primary diagnostic port. Choose an unused backup port outside existing forwarding rules. Set these two values in `.env`.
+
+```dotenv
+TUNNEL_PROTOCOL=failover
+TUNNEL_FALLBACK_METRICS_PORT=36905
+```
+
+Run these commands in order during a maintenance window. Restarting panel disconnects viewers. If you use forwarding helpers, append `--forward` to the verification command.
+
+```sh
+npm run deploy -- --check
+systemctl --user restart codex-cloud-panel.service
+systemctl --user restart codex-cloud-tunnel.service
+npm run verify:deployment -- --login
+```
+
+Open **Connection status → Server uplink** at the actual entry. Check the protocol and failover state, then test desktop or terminal interaction. Each protocol runs at most one connector. The diagnostic listeners default to loopback ports 36903 and 36905 respectively. To roll back, restore the previous settings, restart panel followed by tunnel, then repeat verification. Keep the private Unix socket as the tunnel origin.
+
 ## Optional Access and direct connections
 
 - **Access.** A self-hosted application in Cloudflare One can restrict access to specific identities. The workstation still requires its own login. A gateway backend must be reachable without an interactive Access login page. [Gateway and Access](gateway.en.md#combine-the-gateway-with-access)

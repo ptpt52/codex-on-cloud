@@ -28,6 +28,8 @@ npm run verify:deployment -- --login --forward
 
 ### Cloudflare 中转检查
 
+节点使用 [自动容灾](cloudflare.md#自动容灾) 时，在“连接状态 → 服务器回连”核对当前协议。备用通道接管时也要验证 WebSocket 和登录后的双向交互。若 UDP 持续不稳定且原版 HTTP/2 出现下述 Host 错误，可按该指南构建容灾版。
+
 对独立 Tunnel 和 CF 网关节点，`relay-upgrade` 会向当前入口的 `/session/connect` 发送一次匿名 WebSocket 升级请求。预期结果为 HTTP 401，并核对节点身份。请求不带登录凭据，不接管查看器。如果中转检查失败，验收命令会跳过后续登录。通过此项只能确认升级请求已到达认证入口。登录后的双向传输仍需用浏览器验证。
 
 若 `/readyz` 正常而 `relay-upgrade` 返回 502，检查同一时刻的 Tunnel 日志。若使用私有 Unix 套接字和 HTTP/2 回连，且出现 `http: no Host in request URL`，先确认节点允许 Cloudflare Tunnel 的出站 UDP。保留原配置值，在本机 `.env` 中设置 `TUNNEL_PROTOCOL=quic`，然后执行以下命令。隧道重启会短暂中断公网连接，任务继续运行。

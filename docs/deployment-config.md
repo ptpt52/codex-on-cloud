@@ -47,9 +47,10 @@ systemctl --user restart codex-cloud-manager.service codex-cloud-panel.service
 | `WEBRTC_STUN_URL` | 普通节点默认 `stun:stun.cloudflare.com:3478`；自建节点未配置时使用中心的 3478；空值关闭此项发现 | 重启 panel；浏览器、节点和助手用于 IPv4 NAT 打洞，与 IPv6 开关独立 |
 | `TCP_FORWARD_PORTS` | `*`；或最多 16 个逗号分隔端口；空值禁用 | 重启 panel；管理端口始终排除 |
 | `TUNNEL_EDGE_IP_VERSION` | `auto` / `4` / `6` | 重启 tunnel，影响与 Cloudflare 边缘的连接 |
-| `TUNNEL_PROTOCOL` | `auto` / `quic` / `http2` | 重启 tunnel |
+| `TUNNEL_PROTOCOL` | `auto`（默认）/ `quic` / `http2` / [`failover`](cloudflare.md#自动容灾) | 重启 tunnel。切入或退出容灾模式时也重启 panel |
 | `TUNNEL_DNS_SERVERS` | 空；最多 3 个 DNS IP，逗号分隔 | 重启 tunnel；需可用的 user/mount namespace，仅覆盖 Tunnel 的 DNS |
 | `TUNNEL_METRICS_PORT` | 36903；1024–65535 | 重启 tunnel、panel；诊断继续仅监听回环 |
+| `TUNNEL_FALLBACK_METRICS_PORT` | 36905，范围 1024–65535，仅用于 `failover` | 重启 tunnel 和 panel。备用诊断只监听回环，两个诊断端口都禁止映射 |
 | `DISPLAY_NUMBER` | 93；10–199，仅桌面模式 | 虚拟显示编号；需维护 desktop、actions、manager、panel |
 | `DESKTOP_SIZE` | `1600x3200`；宽高 320–4096，仅桌面模式 | 初始桌面默认值；已有持久化设置优先，日常调整用服务器桌面设置 |
 

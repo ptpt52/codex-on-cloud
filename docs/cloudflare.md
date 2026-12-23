@@ -78,6 +78,36 @@ npm run native:tunnel
 
 `secrets/credentials.txt` 在初始化后不会自动跟随手工修改的域名更新；可用私有编辑器只修正其中“工作台”地址行，保留原账号密码。实际入口始终以 `.env` 和 Tunnel 配置为准。需要助手时再按最终 HTTPS 入口构建，最后执行本页验收及 `npm run verify:deployment`。
 
+## 自动容灾
+
+单节点和网关成员都可以选择 `failover`。它优先使用 QUIC（UDP）。主通道的回环 `/ready` 连续 30 秒未就绪时，节点再启动 HTTP/2（TCP），同时保留 QUIC 重连。QUIC 连续就绪 120 秒后，HTTP/2 停止接受新连接。旧的长连接可能需要浏览器或助手重连。桌面和终端任务继续运行。
+
+原有 `auto` 仍由 cloudflared 选择协议，`quic` 和 `http2` 仍固定协议。仅 `failover` 使用独立构建的 `cloudflared-failover`。它在固定版本 2026.10.0 上修复 HTTP/2 转发 WebSocket 到私有 Unix 套接字时 URL 缺少主机名的问题。原始 Host、Origin 和认证检查保持不变。
+
+在已有节点的仓库根目录使用普通用户执行。先准备 Go、curl、tar、patch、flock 和 sha256sum。构建命令会下载并校验固定源码，使用 Go 1.26.8（可由 Go 自动下载）运行套接字测试后单独发布。切换协议时不会安装依赖或更新程序。
+
+```sh
+npm run build:tunnel
+```
+
+记录本机 `.env` 原值，确认没有覆盖协议的 systemd 临时设置。保留原有入口、凭据和主诊断端口，选择一个未占用且没有映射的备用端口。在 `.env` 设置以下两项。
+
+```dotenv
+TUNNEL_PROTOCOL=failover
+TUNNEL_FALLBACK_METRICS_PORT=36905
+```
+
+在维护窗口按顺序执行。面板重启会断开查看器。使用端口映射助手的节点在验收命令末尾追加 `--forward`。
+
+```sh
+npm run deploy -- --check
+systemctl --user restart codex-cloud-panel.service
+systemctl --user restart codex-cloud-tunnel.service
+npm run verify:deployment -- --login
+```
+
+从实际入口打开“连接状态 → 服务器回连”，核对协议和容灾状态，再测试终端或桌面交互。主、备进程各最多一个，诊断端口默认分别为 36903 和 36905，均只监听回环。若需回退，恢复原配置，依次重启 panel 和 tunnel，再执行相同验收。不要将回连目标改为公网 TCP。
+
 ## 可选的 Access 与直连
 
 - **Access**：可在自己的 Cloudflare One 中配置 Self-hosted 应用，仅允许指定身份。它增加外层登录，工作台自身认证仍保留。固定网关的后端不能被交互式 Access 登录页截住，详见[网关限制](gateway.md#与-access-组合)。
