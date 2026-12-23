@@ -1,0 +1,8 @@
+--- a/ingress/origin_proxy.go
++++ b/ingress/origin_proxy.go
+@@ -31,0 +32,5 @@
++	// HTTP/2 WebSocket requests can arrive with only the authority in Host.
++	// Keep the original Host header and the fixed Unix socket dialer.
++	if o.scheme == "http" && req.URL.Host == "" && req.Host != "" && req.Header.Get("Upgrade") == "websocket" {
++		req.URL.Host = req.Host
++	}

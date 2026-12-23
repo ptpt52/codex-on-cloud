@@ -22,6 +22,7 @@
     "native:stop": "node scripts/native.mjs stop",
     "native:tunnel": "node scripts/native.mjs tunnel",
     "native:cloudflared": "node scripts/install-cloudflared.mjs",
+    "build:tunnel": "bash scripts/build-tunnel.sh",
     "native:publish": "node scripts/provision-cloudflare.mjs",
     "native:activate": "node scripts/activate-node.mjs",
     "gateway:setup": "node scripts/setup-gateway.mjs",
